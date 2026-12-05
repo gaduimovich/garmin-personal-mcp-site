@@ -3,13 +3,13 @@ type Props=Record<string,any>;
 const date={type:'string',description:'YYYY-MM-DD, today, or yesterday; defaults to today.'};
 const range={start_date:date,end_date:date,days:{type:'integer',minimum:1,maximum:366,default:7}};
 const activity_id={type:['string','integer'],description:'Positive activity ID from search results.'};
-const shape={fields:{type:'array',items:{type:'string'},maxItems:40,description:'Optional top-level or dot-path fields to return.'},raw:{type:'boolean',default:false},refresh:{type:'boolean',default:false,description:'Bypass the five-minute encrypted response cache.'}};
+const shape={fields:{type:'array',items:{type:'string'},maxItems:40,description:'Explicitly return only these top-level or dot-path fields.'},raw:{type:'boolean',default:false,description:'Opt in to the complete Garmin response. By default results are summarized and personal identifiers are omitted.'},refresh:{type:'boolean',default:false,description:'Bypass the five-minute encrypted response cache.'}};
 const defs:[string,string,Props,string[]?][]=[
  ['garmin_get_user_settings','Read personal Garmin settings.',{}],
  ['garmin_search_activities','Search recorded activities, newest first. Use start for pagination.',{start:{type:'integer',minimum:0,maximum:100000,default:0},limit:{type:'integer',minimum:1,maximum:100,default:20},start_date:date,end_date:date,activity_type:{type:'string'},activity_sub_type:{type:'string'}}],
  ['garmin_get_activity','Read details for one recorded activity.',{activity_id},['activity_id']],
  ['garmin_get_activity_workouts','Read the structured workouts followed during an activity.',{activity_id},['activity_id']],
- ['garmin_download_activity_file','Download the original activity ZIP. Returns an embedded base64 MCP resource and a private Site download link; maximum 4 MiB.',{activity_id},['activity_id']],
+ ['garmin_download_activity_file','Download the original activity ZIP. Set raw=true to opt in. Returns an embedded base64 MCP resource and a private Site download link; maximum 4 MiB.',{activity_id},['activity_id']],
  ['garmin_get_daily_summary','Read a single daily health summary.',{date}],
  ['garmin_get_daily_summaries','Read daily summaries for a date range.',range],
  ['garmin_get_steps','Read daily step totals, goals, and distances.',range],

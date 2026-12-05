@@ -1,133 +1,86 @@
-# vinext-starter
+# Garmin Personal MCP for ChatGPT Sites
 
-A clean full-stack starter running on [vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and Drizzle support.
+An unofficial, personal Garmin Connect MCP server hosted entirely by ChatGPT Sites. It calls Garmin's Personal API directly from the Site's server; there is no local relay, public credential form, or shared Garmin database.
 
-## Prerequisites
+This project implements the 26 read-only tools listed below. Responses are bounded summaries by default, and personal identifiers are omitted. Set `raw: true` on an individual call to opt into the complete response. Activity-file downloads also require `raw: true`.
 
-- Node.js `>=22.13.0`
-- Portable: Windows, macOS, or Linux; no Bash required
-- Managed Linux: managed Linux runtime with Bash, `flock`, `curl`, `sha256sum`, and GNU `timeout`
-- Git and `tar` (including Windows `tar.exe`) are required for publishing; portable publication does not require Bash
+## Use the test Site
 
-## Sites Lifecycle
+Open [Garmin Direct MCP Test](https://garmin-direct-mcp-test-dec5.gaduimovich.chatgpt.site) and sign in with the Site owner's ChatGPT account. The Site is private and configured for one owner. Its Connection page explains the managed-secret setup; it never accepts or displays the Garmin key.
 
-The Sites initializer copies the shared starter and selects managed-linux only when `SITES_MANAGED_LINUX_CONTAINER=1`; otherwise it selects portable. It saves the selection only in ignored `.sites-runtime/execution-profile.json`. Both profiles copy/configure first, then use the plugin's separate `install-dependencies.mjs` step to measure installation independently. Edit source under `app/` and follow the Sites skill for installation, preview, builds, and publishing.
+To connect the MCP tools, open the Site's ChatGPT plugin under **Plugins → Personal → Created by you** and install or connect it. In a new chat, verify the 26 tools are available. If the Site's test page or plugin asks you to sign in, use the same owner account.
 
-Run `node <plugin-root>/scripts/configure-execution-profile.mjs` only when the profile is unknown for the current checkout and environment. Profile changes do not alter tracked source or require reinstalling otherwise-valid dependencies; restart an existing preview to use the new selection. Do not commit or upload `.sites-runtime/`.
+The live Garmin key is not configured by the project author. The owner adds it under the Site's managed production secrets as `GARMIN_PERSONAL_API_KEY`. Never paste it into chat, a browser field, a source file, or a tool argument. Live authentication has not been tested with the owner's key.
 
-This starter does not use `wrangler.jsonc`.
+## Create your own personal Site
 
-Publish archives outside the source checkout or under its ignored `outputs/` directory. Local `.env*`, `.dev.vars*`, TypeScript build state, and tool runtime directories are ignored; keep the hosting manifest, migrations, and authored scripts in source control.
+1. Fork or clone this repository and create a new **private** ChatGPT Site with Sites hosting enabled.
+2. Enable the Site's D1 database binding named `DB` and retain MCP capability in `.openai/hosting.json`. Replace its `project_id` with the ID returned by Sites for your new Site.
+3. Apply the SQL migration in `drizzle/0000_noisy_glorian.sql` to the Site's D1 database, then build and publish the Worker using the Sites source workflow.
+4. In the Site's managed production secrets, add `VAULT_KEY` as base64 for 32 cryptographically random bytes and add `GARMIN_PERSONAL_API_KEY` from Garmin. Keep the audience owner-only. Secret changes require a new deployment.
+5. Sign in to the private Site and connect its auto-created MCP plugin in ChatGPT.
 
-`install:ci` runs `npm ci` once against the shared lockfile, disables parent-workspace discovery, and includes required dev/optional dependencies despite production/omit settings. Sharp defaults to prebuilt binaries unless explicitly configured otherwise. Do not overlap installers.
-
-- **Portable:** Preserve host HOME, npm cache, registry, proxy, temporary paths, retry/concurrency settings, and lifecycle-script policy. Use `--prefer-offline --no-audit --no-fund`.
-- **Managed Linux:** Use the existing project-local HOME/cache/tmp setup and Linux install lock, tarball preflight, and timeout. Restore the image-seeded npm cache only when its lockfile hash matches; retain network fallback. Builds keep their existing timeout. These helpers are not invoked by the portable profile.
-
-`scripts/sites-env.mjs` preserves the caller's HOME, npm cache, proxy, XDG, and temporary-directory configuration while defaulting Wrangler and Miniflare state to the checkout. If npm reports an unwritable cache, select a writable path with `npm_config_cache` for that install. The `dev` and `start` scripts also keep Wrangler logs inside the checkout. Generated `.sites-runtime/` and `.wrangler/` directories are disposable and ignored by Git.
-
-On portable, `npm run dev` uses `vinext dev` with HMR, starting at port 5173. Vinext records the running server in ignored `.vinext/` state, rejects an ordinary duplicate launch, and recovers stale state after a stopped process; exactly simultaneous starts can race. Pass `--port <port>` or `--hostname <host>` after `npm run dev --` when needed; keep portable previews on loopback.
-
-For managed Linux browser QA, follow the Sites skill's managed preview reference. The daemon runs the project's Vite dev script with `--host 0.0.0.0 --port 4173 --strictPort`; use the CLI's returned URL. The ignored local profile survives the daemon's cleared environment.
-
-The portable profile simulates ChatGPT sign-in only for loopback development requests. Visit `/signin-with-chatgpt?return_to=/` to sign in as `local_seedy` (`seedy@sites.test`, display name `Seedy`) and `/signout-with-chatgpt?return_to=/` to sign out. The development cookie preserves that identity across server restarts. Mock auth is disabled in the managed-linux profile and is not included in production builds; hosted authentication remains dispatch-owned.
-
-The Worker uses `vinext/server/fetch-handler`, including Vinext's config-aware image handling. After building, `npm start` runs that Worker locally through Wrangler on `127.0.0.1`, sharing `.wrangler/state` with dev preview and local D1 migrations; it does not deploy the site or simulate sign-in. Use the URL printed by the server. Pass `npm start -- --port <port>` to select a different built-preview port.
-
-Local previews use Miniflare's placeholder `Request.cf` metadata without a network lookup. Set `CLOUDFLARE_CF_FETCH_ENABLED=true` to opt into fetching preview metadata; this setting does not change hosted request metadata.
-
-Local tool usage metrics are disabled by default. Set `WRANGLER_SEND_METRICS=true` to opt in.
-
-## Included Shape
-
-- edit site code under `app/`
-- `app/chatgpt-auth.ts` provides optional dispatch-owned ChatGPT sign-in helpers
-- `.openai/hosting.json` declares optional Sites D1 and R2 bindings
-- `vite.config.ts` simulates declared bindings for local development
-- `worker/index.ts` is the production Worker entrypoint and preserves request-scoped connector bindings
-- `scripts/vite/` contains the maintained Vite integrations and the vendored Sites plugin license
-- `scripts/connector-preview/` contains the local connector preview Worker and session helpers
-- the remaining `scripts/` files select execution profiles and run installation, development, and builds; the plugin's helpers orchestrate the Sites lifecycle
-- `dist/` contains generated deployment output; `.vinext/`, `.wrangler/`, and `.sites-runtime/` contain ignored local tool state
-- `db/index.ts` reads the D1 binding from the Cloudflare Worker environment
-- `db/schema.ts` starts intentionally empty
-- `@cloudflare/workers-types` provides Worker types; `cloudflare-env.d.ts` declares optional `DB`/`BUCKET` bindings—update these declarations if binding names change
-- `examples/d1/` contains an optional D1 example surface
-- `drizzle.config.ts` supports local migration generation when needed
-
-## Workspace Auth Headers
-
-Signed-in visitors receive both `oai-authenticated-user-id` and `oai-authenticated-user-email`. Private Sites require every visitor to sign in; public Sites may also have anonymous visitors, for whom neither header is present.
-
-The user ID is stable for the same user on the same Site and different across Sites. Use it as the durable user key; use email and name for display or contact purposes.
-
-SIWC-authenticated workspace sites may also receive `oai-authenticated-user-full-name` when the user's SIWC profile has a non-empty `name` claim. The full-name value is percent-encoded UTF-8 and is accompanied by `oai-authenticated-user-full-name-encoding: percent-encoded-utf-8`.
-
-Treat the full name as optional and fall back to email when it is absent:
-
-```tsx
-import { headers } from "next/headers";
-
-export default async function Home() {
-  const requestHeaders = await headers();
-  const userId = requestHeaders.get("oai-authenticated-user-id");
-  const email = requestHeaders.get("oai-authenticated-user-email");
-  const encodedFullName = requestHeaders.get("oai-authenticated-user-full-name");
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get("oai-authenticated-user-full-name-encoding") ===
-      "percent-encoded-utf-8"
-      ? decodeURIComponent(encodedFullName)
-      : null;
-
-  const displayName = fullName ?? email;
-  // ...
-}
-```
-
-## Optional Dispatch-Owned ChatGPT Sign-In
-
-Import the ready-to-use helpers from `app/chatgpt-auth.ts` when the site needs optional or required ChatGPT sign-in:
-
-- Use `getChatGPTUser()` for optional signed-in UI.
-- Use the returned `userId` as the stable user key for user-owned records; do not use email as a durable identifier.
-- Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send anonymous visitors through Sign in with ChatGPT.
-- In a Server Component, start sign-in with `<a href={chatGPTSignInPath(returnTo)} target="_top">`. The auth helper module is server-only; do not import it into a Client Component.
-- Do not use `fetch`, XHR, a client-side router, or a framework link that can prefetch the sign-in route. SIWC must start as a top-level navigation.
-- Never request the AuthAPI authorization endpoint directly. The dispatch-owned `/signin-with-chatgpt` route must start the SIWC flow.
-- Use `chatGPTSignOutPath(returnTo)` for browser sign-out links or actions.
-- Pass a same-origin relative `returnTo` path for the destination after sign-in or sign-out. The helper validates and safely encodes it.
-- Mark protected pages with `export const dynamic = "force-dynamic"` because they depend on per-request identity headers.
-
-Dispatch owns `/signin-with-chatgpt`, `/signout-with-chatgpt`, `/callback`, the OAuth cookies, and identity header injection. Do not implement app routes for those reserved paths. Routes that do not import and call the helper remain anonymous-compatible.
-
-SIWC establishes identity only; it does not prove workspace membership. Use the Sites hosting platform's access policy controls for workspace-wide restrictions, or enforce explicit server-side membership or allowlist checks.
-
-Use SIWC for account pages, user-specific dashboards, saved records, and write actions tied to the current ChatGPT user. Leave public content anonymous.
-
-## Local D1 migrations
-
-For a D1-backed local preview, generate SQL with `npm run db:generate`. Build once through the Sites skill's build entrypoint (or `npm run build` for standalone use) to generate `dist/server/wrangler.json`, rebuilding if bindings change. From the project root, apply each pending migration in order:
+Example Vault key generation on a system with OpenSSL:
 
 ```sh
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_example.sql
+openssl rand -base64 32
 ```
 
-Replace the filename with the pending migration and `DB` with your D1 binding name if different. Use `.wrangler/state`, not `.wrangler/state/v3`; Wrangler adds the versioned directories. Do not replay migrations already applied locally. This updates only the preview database; publishing applies production migrations separately.
+`VAULT_KEY` is the encryption key for persisted tokens and cached Garmin responses. It is never sent to the browser or an MCP client. Losing or rotating it makes existing encrypted rows unreadable; clear the Site's encrypted records before starting with a replacement. The Garmin key is held only in the managed runtime secret and is exchanged server-side for a bearer token; it is not written to the database.
 
-## Diagnostic Commands
+## Tools
 
-- `npm run install:ci`: perform the one locked dependency install
-- `npm run dev`: start the Vite/Vinext development server
-- `npm run build`: build the deployable Sites artifact
-- `npm run start`: preview the built Worker locally with D1/R2 support
-- `npm run db:generate`: generate Drizzle migrations after schema changes
+- `garmin_get_user_settings`
+- `garmin_search_activities`
+- `garmin_get_activity`
+- `garmin_get_activity_workouts`
+- `garmin_download_activity_file`
+- `garmin_get_daily_summary`
+- `garmin_get_daily_summaries`
+- `garmin_get_steps`
+- `garmin_get_stress`
+- `garmin_get_hydration`
+- `garmin_get_wellness_activities`
+- `garmin_get_sleep`
+- `garmin_get_sleep_summaries`
+- `garmin_get_heart_rate`
+- `garmin_get_heart_rate_zones`
+- `garmin_get_hrv`
+- `garmin_get_hrv_summaries`
+- `garmin_get_body_battery`
+- `garmin_get_spo2`
+- `garmin_get_fitness_age`
+- `garmin_get_weight_entries`
+- `garmin_get_weight_summary`
+- `garmin_get_weight_goals`
+- `garmin_get_nutrition_log`
+- `garmin_get_menstrual_cycle_summary`
+- `garmin_get_menstrual_cycle_day`
 
-When using the Sites plugin, follow its skill instructions for installation, builds, and publishing. These npm commands remain available for standalone use.
+All tools are read-only. Menstrual-cycle information is fetched only when its corresponding tool is explicitly called. Date ranges are bounded to one year and chunked to fit endpoint limits. Activity-file downloads are limited to 4 MiB and expire after 15 minutes.
 
-The portable build runs Vinext directly without a host `timeout` command. The managed-linux build uses `scripts/build-verified.sh` and its existing `SITES_BUILD_TIMEOUT` setting.
+## Encryption and access
 
-## Learn More
+- Health responses and bearer tokens stored in D1 use AES-256-GCM with a fresh random 96-bit nonce per write. The record key and owner index are HMAC-derived; the database stores no plaintext health values or Garmin credential.
+- The Site requires an authenticated ChatGPT identity for API routes and scopes D1 records to that identity. The Site's own access policy must remain private and owner-only because its managed Garmin secret is shared by the server runtime.
+- Garmin requests use fixed HTTPS origins, reject redirects, apply timeouts and response-size limits, and return generic upstream errors without response bodies.
+- The MCP endpoint exposes tool schemas through `tools/list` and supports calls through `/mcp`. Sites authenticates requests before dispatching them.
 
-- [vinext Documentation](https://github.com/cloudflare/vinext)
-- [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+## Local checks
+
+These checks use only in-memory synthetic Garmin responses and a fake key. They never contact Garmin or require a real key.
+
+```sh
+npx tsc --noEmit
+node scripts/test-garmin.mjs
+```
+
+The mock suite exercises all 26 tools. Integration checks cover SQLite ciphertext, owner scoping, access failures, MCP discovery, credential exchange formatting, redirects, safe errors, response summaries, and download opt-in. A passing mock suite does not prove that a live Garmin credential works.
+
+## Garmin compatibility
+
+This is an unofficial integration with undocumented Garmin Connect Personal API endpoints. Garmin may change or restrict these endpoints, and it is not affiliated with or endorsed by Garmin. Use it only with your own account and credential, subject to Garmin's terms.
+
+## Source and license
+
+The tool list and Garmin endpoint/authentication patterns were informed by [`limited/garmin-connect-mcp`](https://github.com/limited/garmin-connect-mcp), which is MIT-licensed. This implementation is TypeScript for ChatGPT Sites and does not reuse its Python implementation. See [LICENSE](LICENSE).

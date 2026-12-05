@@ -3,6 +3,19 @@ import {parse,iso,today,dateRange,shift} from './tools';
 import type {Storage} from './vault';
 export function base64(bytes:Uint8Array){let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s)}
 function select(value:any,paths:string[]):any{if(Array.isArray(value))return value.map(x=>select(x,paths));if(!value||typeof value!=='object')return value;const out:Record<string,any>={};for(const path of paths){const [head,...tail]=path.split('.');if(Object.hasOwn(value,head))out[head]=tail.length?{...out[head],...select(value[head],[tail.join('.')])}:value[head]}return out}
+const privateField=/^(?:name|firstName|lastName|fullName|displayName|username|userName|email|phone|address|street|postalCode|zipCode|dateOfBirth|birthDate|dob|latitude|longitude|lat|lon|location|coordinates|userId|accountId|profileId)$/i;
+const SUMMARY_KEYS=24,SUMMARY_ITEMS=3,SUMMARY_DEPTH=3,SUMMARY_STRING=160;
+export function summarize(value:any,depth=0):any{
+ if(typeof value==='string')return value.length>SUMMARY_STRING?value.slice(0,SUMMARY_STRING)+'…':value;
+ if(Array.isArray(value)){const items=value.slice(0,SUMMARY_ITEMS).map(x=>summarize(x,depth+1));return {count:value.length,items,...(value.length>SUMMARY_ITEMS?{omitted_count:value.length-SUMMARY_ITEMS}:{})}}
+ if(!value||typeof value!=='object')return value;
+ const entries=Object.entries(value).filter(([key])=>!privateField.test(key));
+ if(depth>=SUMMARY_DEPTH)return {type:'object',field_count:entries.length};
+ const kept=entries.slice(0,SUMMARY_KEYS),out:Record<string,any>={};
+ for(const [key,item] of kept)out[key]=summarize(item,depth+1);
+ if(entries.length>SUMMARY_KEYS)out.omitted_field_count=entries.length-SUMMARY_KEYS;
+ return out;
+}
 export class Service {
  constructor(private store:Storage,private client=new GarminClient(store),private now=today()){}
  async read(path:string,q:Record<string,any>,refresh:boolean){const key='cache:'+path+':'+JSON.stringify(q);const old=await this.store.get(key);if(!refresh&&old?.expires>Date.now())return old.data;const data=await this.client.request(path,q);await this.store.put(key,{data,expires:Date.now()+300000});return data}
@@ -13,7 +26,7 @@ export class Service {
  case 'garmin_search_activities':{if(a.start_date&&a.end_date)dateRange(a,this.now);const q={start:a.start,limit:a.limit,startDate:a.start_date?iso(a.start_date,this.now):undefined,endDate:a.end_date?iso(a.end_date,this.now):undefined,activityType:a.activity_type,activitySubType:a.activity_sub_type};data=await get('/activitylist-service/activities/search/activities',q);break}
  case 'garmin_get_activity':data=await get('/activity-service/activity/'+a.activity_id);break;
  case 'garmin_get_activity_workouts':data=await get('/activity-service/activity/'+a.activity_id+'/workouts');break;
- case 'garmin_download_activity_file':{const bytes=await this.client.request('/download-service/files/activity/'+a.activity_id,{},true) as Uint8Array;const id=crypto.randomUUID();const file={blob:base64(bytes),filename:'activity-'+a.activity_id+'.zip',expires:Date.now()+900000};await this.store.put('file:'+id,file);return {download_path:'/api/garmin/files/'+id,filename:file.filename,mimeType:'application/zip',size_bytes:bytes.length,blob:file.blob}}
+ case 'garmin_download_activity_file':{if(!a.raw)return {download_requires_raw:true,message:'Set raw=true to opt in to downloading the complete activity file.'};const bytes=await this.client.request('/download-service/files/activity/'+a.activity_id,{},true) as Uint8Array;const id=crypto.randomUUID();const file={blob:base64(bytes),filename:'activity-'+a.activity_id+'.zip',expires:Date.now()+900000};await this.store.put('file:'+id,file);return {download_path:'/api/garmin/files/'+id,filename:file.filename,mimeType:'application/zip',size_bytes:bytes.length,blob:file.blob}}
  case 'garmin_get_daily_summary':data=await get('/usersummary-service/v2/dailysummaries',{startDate:date,endDate:date});break;
  case 'garmin_get_daily_summaries':data=await ranged(366,(s,e)=>get('/usersummary-service/v2/dailysummaries',{startDate:s,endDate:e}));break;
  case 'garmin_get_steps':case 'garmin_get_stress':case 'garmin_get_hydration':{const metric=name.replace('garmin_get_','');data=await ranged(metric==='hydration'?31:28,(s,e)=>get('/usersummary-service/stats/'+metric+'/daily/'+s+'/'+e));break}
@@ -34,6 +47,7 @@ export class Service {
  case 'garmin_get_menstrual_cycle_day':data=await get('/periodichealth-service/menstrualcycle/dayview/'+date,{todayDate:iso(a.today_date,this.now)});break;
  default:throw new SafeError('Unknown tool.');
  }
- return a.fields?.length?select(data,a.fields):data;
+ if(a.fields?.length)return select(data,a.fields);
+ return a.raw?data:summarize(data);
  }
 }
