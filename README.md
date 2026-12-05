@@ -10,7 +10,7 @@ Open [Garmin Direct MCP Test](https://garmin-direct-mcp-test-dec5.gaduimovich.ch
 
 To connect the MCP tools, open the Site's ChatGPT plugin under **Plugins → Personal → Created by you** and install or connect it. In a new chat, verify the 26 tools are available. If the Site's test page or plugin asks you to sign in, use the same owner account.
 
-The live Garmin key is not configured by the project author. The owner adds it under the Site's managed production secrets as `GARMIN_PERSONAL_API_KEY`. Never paste it into chat, a browser field, a source file, or a tool argument. Live authentication has not been tested with the owner's key.
+The Git repository contains no Garmin credential. Each Site owner adds the key under that Site's managed production secrets as `GARMIN_PERSONAL_API_KEY`. Never paste it into chat, a source file, or a tool argument. A successful mock suite does not verify live authentication.
 
 ## Create your own personal Site
 
