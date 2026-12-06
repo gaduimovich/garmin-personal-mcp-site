@@ -77,7 +77,7 @@ npx tsc --noEmit
 node scripts/test-garmin.mjs
 ```
 
-The mock suite exercises all 26 tools. Integration checks cover SQLite ciphertext, owner scoping, access failures, MCP discovery, credential exchange formatting, redirects, safe errors, response summaries, and download opt-in. A passing mock suite does not prove that a live Garmin credential works.
+The mock suite exercises all 26 tools. Integration checks cover SQLite ciphertext, owner scoping, access failures, MCP discovery, managed-key verification without payload return, credential exchange formatting, redirects, safe errors, response summaries, and download opt-in. A passing mock suite does not prove that a live Garmin credential works.
 
 ## Garmin compatibility
 
