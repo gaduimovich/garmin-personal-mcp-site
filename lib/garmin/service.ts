@@ -3,13 +3,14 @@ import {parse,iso,today,dateRange,shift} from './tools';
 import type {Storage} from './vault';
 export function base64(bytes:Uint8Array){let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s)}
 function select(value:any,paths:string[]):any{if(Array.isArray(value))return value.map(x=>select(x,paths));if(!value||typeof value!=='object')return value;const out:Record<string,any>={};for(const path of paths){const [head,...tail]=path.split('.');if(Object.hasOwn(value,head))out[head]=tail.length?{...out[head],...select(value[head],[tail.join('.')])}:value[head]}return out}
-const privateField=/^(?:name|firstName|lastName|fullName|displayName|username|userName|email|phone|address|street|postalCode|zipCode|dateOfBirth|birthDate|dob|latitude|longitude|lat|lon|location|coordinates|userId|accountId|profileId)$/i;
+const privateField=/^(?:name|firstname|lastname|fullname|displayname|username|email|phone|address|street|postalcode|zipcode|dateofbirth|birthdate|dob|latitude|longitude|lat|lon|location|coordinates)$/i;
 const SUMMARY_KEYS=24,SUMMARY_ITEMS=3,SUMMARY_DEPTH=3,SUMMARY_STRING=160;
+function isPrivateField(key:string){const normalized=key.replace(/[^a-z0-9]/gi,'').toLowerCase();return privateField.test(normalized)||normalized.endsWith('name')||/(?:userid|accountid|profileid)$/.test(normalized)}
 export function summarize(value:any,depth=0):any{
  if(typeof value==='string')return value.length>SUMMARY_STRING?value.slice(0,SUMMARY_STRING)+'…':value;
  if(Array.isArray(value)){const items=value.slice(0,SUMMARY_ITEMS).map(x=>summarize(x,depth+1));return {count:value.length,items,...(value.length>SUMMARY_ITEMS?{omitted_count:value.length-SUMMARY_ITEMS}:{})}}
  if(!value||typeof value!=='object')return value;
- const entries=Object.entries(value).filter(([key])=>!privateField.test(key));
+ const entries=Object.entries(value).filter(([key])=>!isPrivateField(key));
  if(depth>=SUMMARY_DEPTH)return {type:'object',field_count:entries.length};
  const kept=entries.slice(0,SUMMARY_KEYS),out:Record<string,any>={};
  for(const [key,item] of kept)out[key]=summarize(item,depth+1);
