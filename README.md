@@ -1,6 +1,6 @@
 # Garmin Personal MCP for ChatGPT Sites
 
-An unofficial, personal Garmin Connect MCP server hosted entirely by ChatGPT Sites. It calls Garmin's Personal API directly from the Site's server; there is no local relay, public credential form, or shared Garmin database.
+An unofficial, personal Garmin Connect MCP server hosted entirely by ChatGPT Sites. It calls Garmin's Personal API directly from the Site's server; there is no local relay, public credential form, or shared Garmin database. Live credential compatibility has not been verified.
 
 This project implements the 26 read-only tools listed below. Responses are bounded summaries by default, and personal identifiers are omitted. Set `raw: true` on an individual call to opt into the complete response. Activity-file downloads also require `raw: true`.
 
@@ -10,16 +10,18 @@ Open [Garmin Direct MCP Test](https://garmin-direct-mcp-test-dec5.gaduimovich.ch
 
 To connect the MCP tools, open the Site's ChatGPT plugin under **Plugins → Personal → Created by you** and install or connect it. In a new chat, verify the 26 tools are available. If the Site's test page or plugin asks you to sign in, use the same owner account.
 
-The Git repository contains no Garmin credential. Each Site owner adds the key under that Site's managed production secrets as `GARMIN_PERSONAL_API_KEY`. Never paste it into chat, a source file, or a tool argument. A successful mock suite does not verify live authentication.
+The Git repository contains no Garmin credential. Each Site owner adds the credential under that Site's managed production secrets as `GARMIN_PERSONAL_API_KEY`. Never paste it into chat, a source file, or a tool argument. “Configured” only means the secret exists; it does not prove Garmin accepts it. A successful mock suite does not verify live authentication.
+
+Do not use `GARMIN_MCP_API_KEY` from the linked upstream project here. That key protects the upstream MCP server itself; it is not a Garmin credential. The upstream project currently uses interactive Garmin account login and saved session tokens, while this Site uses a separate direct Personal API key exchange.
 
 On the signed-in Site's Connection page, **Verify Garmin connection** sends the managed key from the server to Garmin and displays only a success or failure message. **Clear saved data** deletes encrypted bearer tokens and cached data; it does not remove the managed key. Remove the key separately from the Site's production secret settings when you want to revoke the connection.
 
 ## Create your own personal Site
 
-1. Fork or clone this repository and create a new **private** ChatGPT Site with Sites hosting enabled.
+1. Clone this repository and create a new **private** ChatGPT Site with Sites hosting enabled. The personal repo is private; grant your own account access before cloning.
 2. Enable the Site's D1 database binding named `DB`, then run `npm run site:init -- <project_id> --replace` with the ID returned by Sites. This updates `.openai/hosting.json` from the included template, retaining the MCP capability.
 3. Apply the SQL migration in `drizzle/0000_noisy_glorian.sql` to the Site's D1 database, then build and publish the Worker using the Sites source workflow.
-4. In the Site's managed production secrets, add `VAULT_KEY` as base64 for 32 cryptographically random bytes and add `GARMIN_PERSONAL_API_KEY` from Garmin. Keep the audience owner-only. Secret changes require a new deployment.
+4. In the Site's managed production secrets, add `VAULT_KEY` as base64 for 32 cryptographically random bytes and add a credential supported by the direct Personal API flow as `GARMIN_PERSONAL_API_KEY`. Keep the audience owner-only. Secret changes require a new deployment. Do not use the upstream server's `GARMIN_MCP_API_KEY` here. Live Garmin compatibility remains unverified.
 5. Sign in to the private Site and connect its auto-created MCP plugin in ChatGPT.
 
 Example Vault key generation on a system with OpenSSL:
@@ -85,4 +87,4 @@ This is an unofficial integration with undocumented Garmin Connect Personal API 
 
 ## Source and license
 
-The tool list and Garmin endpoint/authentication patterns were informed by [`limited/garmin-connect-mcp`](https://github.com/limited/garmin-connect-mcp), which is MIT-licensed. This implementation is TypeScript for ChatGPT Sites and does not reuse its Python implementation. See [LICENSE](LICENSE).
+The 26 endpoint-specific tool names are from the deployment list supplied for this Site. The linked [`limited/garmin-connect-mcp` project](https://github.com/limited/garmin-connect-mcp) currently registers 11 different composite tools and uses interactive Garmin account login with `python-garminconnect`; its `GARMIN_MCP_API_KEY` protects that server's remote endpoint. This TypeScript Site's direct Personal API credential flow is separate and is not verified as compatible with that upstream login flow. The upstream project is MIT-licensed; see [LICENSE](LICENSE).
