@@ -14,7 +14,7 @@ The Git repository contains no Garmin credential. Each Site owner adds the crede
 
 Do not use `GARMIN_MCP_API_KEY` from the linked upstream project here. That key protects the upstream MCP server itself; it is not a Garmin credential. The upstream project currently uses interactive Garmin account login and saved session tokens, while this Site uses a separate direct Personal API key exchange.
 
-On the signed-in Site's Connection page, **Verify Garmin connection** sends the managed key from the server to Garmin and displays only a success or failure message. **Clear saved data** deletes encrypted bearer tokens and cached data; it does not remove the managed key. Remove the key separately from the Site's production secret settings when you want to revoke the connection.
+On the signed-in Site’s Garmin connection page, **Verify connection** sends the managed key from the server to Garmin and displays only a success or failure message. **Clear saved data** deletes encrypted bearer tokens and cached data; it does not remove the managed key. Remove the key separately from the Site's production secret settings when you want to revoke the connection.
 
 ## Create your own personal Site
 
@@ -30,7 +30,7 @@ Example Vault key generation on a system with OpenSSL:
 openssl rand -base64 32
 ```
 
-`VAULT_KEY` is the encryption key for persisted tokens and cached Garmin responses. It is never sent to the browser or an MCP client. Losing or rotating it makes existing encrypted rows unreadable; clear the Site's encrypted records before starting with a replacement. The Garmin key is held only in the managed runtime secret and is exchanged server-side for a bearer token; it is not written to the database.
+`VAULT_KEY` is the encryption key for persisted tokens and cached Garmin responses. It is never sent to the browser or an MCP client. A replacement derives different owner and record IDs. Follow the vault-key replacement steps below while the original key is active. The Garmin key is held only in the managed runtime secret and is exchanged server-side for a bearer token; it is not written to the database.
 
 ## 26 deployment-specific tools
 
@@ -79,8 +79,16 @@ The upstream names `garmin_get_sleep` and `garmin_get_activity` are supported by
 
 - Sites authenticates requests before dispatch and supplies the verified identity headers. Private routes require both a Site-scoped user ID and the configured owner email. A missing owner setting closes access to data. Use this Worker behind Sites authentication and keep the Site owner-private.
 - D1 stores AES-256-GCM ciphertext with a fresh random 96-bit nonce and authenticated record ID. The owner index and record IDs are keyed hashes. Record lengths, part counts and expiration times are visible to the database. Bearers, caches and files are scoped to the user and Garmin credential. Rotating the credential starts a fresh cache and invalidates previous download links.
-- Cache reads expire after five minutes and file downloads after fifteen. The first expiring write in each request can remove up to 32 expired records for its owner. Idle databases can retain expired ciphertext. **Clear saved data** also removes records created before expiry indexing and their file parts. Previously delivered chat results and downloads have their own retention.
+- The five-minute compact cache admits reviewed fields from daily summaries, daily steps and activity lists. It keeps enough rows for trend calculations. Raw JSON reads, profile and detailed activity reads, sleep, reproductive health, nutrition, weight and other sensitive detail responses stay in request memory. Explicit ZIP downloads use separate encrypted storage for fifteen minutes. Generic positional numbers and profile containers are omitted from compact data; exact dates, activity IDs and reviewed measurements remain personal.
+- Existing v17 full-response cache entries are ignored by the new cache namespace. Expiring writes sweep up to 32 expired owner records. On the Garmin connection page, **Delete expired cache** runs the same bounded deletion even while Garmin is idle. This owner-authenticated, same-origin JSON POST to `/api/garmin/cleanup-expired` returns `deleted_records` and `limit`. Repeat if a batch is full. Cleanup cascades to file parts and preserves rows with no expiry. There is no background schedule.
+- **Clear saved data** also deletes unexpired and legacy rows for the signed-in owner. Previously delivered chat results, downloaded files and provider backups have separate retention.
 - Upstream requests use a fixed Garmin HTTPS origin, explicit redirect rejection, timeouts, byte limits and disabled fetch caching. Tool discovery reads only public schema metadata. Errors exclude Garmin response bodies.
+
+### Before replacing the vault key
+
+1. Keep the original `VAULT_KEY` and owner identity active. Finish active tool calls and stop sending reads during the change so another call cannot repopulate the cache.
+2. Choose **Clear saved data** and confirm. The server deletes the owner's records across Garmin credential generations and checks for remaining parent records under the same lease. Wait for the **Clear verified** message (`verified_empty: true` in the authenticated disconnect response). If verification fails, keep the original key and retry.
+3. Replace the managed vault key only after verification. A successful empty check under a *new* key cannot establish deletion under the old one. The application uses a single vault key and provides no recovery for an unavailable old key.
 
 ## Local and recurring checks
 

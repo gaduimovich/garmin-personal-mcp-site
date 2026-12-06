@@ -5,10 +5,10 @@ const containers = new Set(`
   dailySleepDTO sleepScores overall dailyStress heartRate heartRateValues heartRateZones
   hrvSummary weeklyAvg baseline bodyBattery bodyBatteryValuesArray bodyBatteryStatList
   dailySpO2 dailySpo2 sleepLevels sleepMovement dailyWeightSummaries dateWeightList
-  weightSummaries userData userSleep goals hydration dailyHydration wellnessActivities
+  weightSummaries userSleep goals hydration dailyHydration wellnessActivities
   workouts workoutSegments workoutSteps nutrition dailyTotals nutrients cycleSummary
   periodSummary sleepScore feedback restingHeartRateValues dailyValues dailySummary zones sportHeartRateZones
-  userProfile userSleepData dailySleepScores dailyStressDTO bodyBatteryValues weightGoal nutritionSummary
+  userSleepData dailySleepScores dailyStressDTO bodyBatteryValues weightGoal nutritionSummary
 `.trim().split(/\s+/));
 
 // Reviewed object shapes produced by the nine composite tools.
@@ -51,6 +51,7 @@ const labels: Record<string, ReadonlySet<string>> = {
 };
 const MAX_KEYS = 24, MAX_ITEMS = 3, MAX_DEPTH = 4;
 export const MAX_SUMMARY_ITEMS = MAX_ITEMS;
+export function isSummaryContainer(key: string) { return containers.has(key); }
 
 export interface Projection { [key: string]: Projection | null }
 export function projection(paths: string[] | undefined) {
@@ -78,7 +79,7 @@ export function selectRaw(value: any, fields?: Projection | null): any {
   return result;
 }
 
-function safeScalar(key: string, value: unknown) {
+export function safeScalar(key: string, value: unknown) {
   if (value === null) return null;
   if (flags.has(key) && typeof value === 'boolean') return value;
   if (key === 'activityId') {
@@ -91,10 +92,18 @@ function safeScalar(key: string, value: unknown) {
   return undefined;
 }
 
-export function summarize(value: any, depth = 0, fields?: Projection | null, parent = 'data'): any {
+export function summarize(value: any, depth = 0, fields?: Projection | null, parent = 'data', numericSeries = false): any {
   if (Array.isArray(value)) {
     if (depth >= MAX_DEPTH) return { count: value.length };
-    const items = value.slice(0, MAX_ITEMS).map(item => summarize(item, depth + 1, fields, parent));
+    const sample = value.slice(0, MAX_ITEMS);
+    // Generic positional numbers may be coordinates, IDs or timestamps.
+    if (sample.length && !numericSeries && sample.every(item => item === null || typeof item !== 'object')) {
+      return { count: value.length };
+    }
+    const items = sample.map(item => {
+      if (item !== null && typeof item === 'object') return summarize(item, depth + 1, fields, parent);
+      return numericSeries && typeof item === 'number' && Number.isFinite(item) ? item : null;
+    });
     return { count: value.length, items, ...(value.length > MAX_ITEMS ? { omitted_count: value.length - MAX_ITEMS } : {}) };
   }
   if (!value || typeof value !== 'object') return safeScalar(parent, value) ?? null;
@@ -111,7 +120,7 @@ export function summarize(value: any, depth = 0, fields?: Projection | null, par
     if (!nested && scalar === undefined) continue;
     eligible++;
     if (kept >= MAX_KEYS || depth >= MAX_DEPTH) continue;
-    result[key] = nested ? summarize(item, depth + 1, fields?.[key], key) : scalar;
+    result[key] = nested ? summarize(item, depth + 1, fields?.[key], key, parent === 'heartRate' && key === 'values') : scalar;
     kept++;
   }
   if (depth >= MAX_DEPTH) return { type: 'object', field_count: eligible };

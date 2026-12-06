@@ -64,7 +64,7 @@ await test('Owner pin gates every data route and rejects missing identity before
   const { api, counts } = database();
   const origin = 'https://fixture.invalid';
   const env = { DB: api, VAULT_KEY: secret, GARMIN_PERSONAL_API_KEY: 'synthetic', ...ownerEnv };
-  const routes = ['status', 'files/12345678-1234-1234-1234-123456789012', 'verify', 'disconnect', 'call', 'mock-tests'];
+  const routes = ['status', 'files/12345678-1234-1234-1234-123456789012', 'verify', 'disconnect', 'cleanup-expired', 'call', 'mock-tests'];
   for (const identity of [{ ...ownerHeaders, 'oai-authenticated-user-email': 'second@example.invalid' }, { 'oai-authenticated-user-id': 'owner-A' }]) {
     for (const route of routes) {
       const method = route === 'status' || route.startsWith('files/') ? 'GET' : 'POST';
@@ -211,7 +211,8 @@ await test('Rotated and removed keys cannot enumerate prior Garmin records; owne
   }), { ...ownerEnv, DB: api, VAULT_KEY: secret });
   const response = await clear();
   assert.equal(response.status, 200);
-  const status = await response.json() as { configured: boolean; message: string };
+  const status = await response.json() as { configured: boolean; verified_empty: boolean; message: string };
+  assert.equal(status.verified_empty, true);
   assert.equal(status.configured, false);
   assert.match(status.message, /No managed Garmin key is configured/);
   assert.equal(db.prepare('SELECT count(*) AS n FROM encrypted_record_parts').get()?.n, 0);
@@ -284,7 +285,7 @@ await test('Garmin error responses and application console output omit credentia
 await test('A new empty D1 database initializes its encrypted tables on first authenticated request',async()=>{const fresh=database(false),origin='https://test.chatgpt.site';const response=await handle(new Request(origin+'/api/garmin/status',{headers:{...ownerHeaders,'oai-authenticated-user-id':'first-owner'}}),{DB:fresh.api,VAULT_KEY:secret,...ownerEnv});assert.equal(response.status,200);assert.equal((await response.json() as any).tool_count,35);const tables=fresh.db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((r:any)=>r.name);assert.deepEqual(tables,['encrypted_record_parts','encrypted_records','leases'])});
 await test('Owner diagnostics route returns canonical MCP discovery and all tools without Garmin requests',async()=>{const prior=globalThis.fetch;let calls=0;globalThis.fetch=(async()=>{calls++;throw new Error('unexpected network call')}) as typeof fetch;try{const response=await handle(new Request('https://test.chatgpt.site/api/garmin/discovery',{method:'POST',headers:{...ownerHeaders,'oai-authenticated-user-id':'owner-discovery',origin:'https://test.chatgpt.site','Content-Type':'application/json'},body:'{}'}),{DB:api,VAULT_KEY:secret,...ownerEnv,GARMIN_PERSONAL_API_KEY:'MOCK-ONLY-CANARY'}),result=await response.json() as any;assert.equal(response.status,200);assert.equal(result.verified,true);assert.equal(result.tools.length,35);assert.ok(deploymentNames.every(name=>result.tools.includes(name)));assert.equal(result.discovery.supportedVersions[0],'2026-07-28');assert.equal(calls,0);assert.equal((await handle(new Request('https://test.chatgpt.site/api/garmin/discovery',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}),{DB:api,VAULT_KEY:secret,...ownerEnv})).status,401)}finally{globalThis.fetch=prior}});
 await test('Upstream-compatible composite operations use fixed endpoints and bounded summaries',async()=>{const store=new MemoryStore(),urls:URL[]=[],transport:typeof fetch=async(input)=>{const u=new URL(String(input));urls.push(u);if(u.pathname===TOKEN_PATH)return new Response(jwt());if(u.pathname==='/usersummary-service/v2/dailysummaries')return Response.json([{calendarDate:'2026-12-01',steps:1000,totalDistanceMeters:500,totalCalories:100,activeCalories:20,restingHeartRate:60,averageStress:25},{calendarDate:'2026-12-02',steps:3000,totalDistanceMeters:1500,totalCalories:300,activeCalories:60,restingHeartRate:62,averageStress:35}]);if(u.pathname==='/activitylist-service/activities/search/activities')return Response.json([{activityId:123,activityName:'Private run'}]);return Response.json({status:'synthetic',userId:'private-user',email:'private@example.test'})};const service=new Service(store,new GarminClient(store,transport,'MOCK_ONLY_CANARY'),'2026-12-05');const status=await service.call('garmin_connection_status',{});assert.equal(status.configured,true);assert.equal(urls.length,0);const verified=await service.call('garmin_connection_status',{verify:true});assert.equal(verified.verified,true);assert.ok(urls.some(u=>u.pathname==='/userprofile-service/userprofile/settings'));await service.call('garmin_get_day',{day:'2026-12-05'});const training=await service.call('garmin_get_training_status',{day:'2026-12-05'});assert.ok(training.status);assert.ok(urls.some(u=>u.pathname==='/metrics-service/metrics/trainingstatus/aggregated/2026-12-05'));assert.ok(urls.some(u=>u.pathname==='/metrics-service/metrics/trainingreadiness/2026-12-05'));await service.call('garmin_get_body_metrics',{start_date:'2026-12-04',end_date:'2026-12-05'});assert.ok(urls.some(u=>u.pathname==='/weight-service/weight/dateRange'));assert.ok(urls.some(u=>u.pathname==='/bloodpressure-service/bloodpressure/range/2026-12-04/2026-12-05'));const trends=await service.call('garmin_get_trends',{start_date:'2026-12-01',end_date:'2026-12-02'});assert.equal(trends.daily_averages.steps,2000);assert.equal(trends.totals.steps,4000);const comparison=await service.call('garmin_compare_periods',{first_start:'2026-12-01',first_end:'2026-12-02',second_start:'2026-12-03',second_end:'2026-12-04'});assert.equal(comparison.changes.steps.absolute_change,0);const sync=await service.call('garmin_sync',{days:7});assert.equal(sync.status,'completed');assert.equal(sync.daily_summary_records,2);assert.equal(sync.activity_records,1);await service.call('garmin_recent_overview',{days:7});assert.ok(urls.every(u=>u.origin===BASE));assert.ok(urls.every(u=>!u.href.includes('private-user')&&!u.href.includes('private@example.test')))});
-await test('Authenticated HTTP MCP tools/call returns a sanitized synthetic result',async()=>{const prior=globalThis.fetch,calls:{url:string,authorization:string|null}[]=[];globalThis.fetch=(async(input,init)=>{const url=String(input),authorization=new Headers(init?.headers).get('Authorization');calls.push({url,authorization});return url===BASE+TOKEN_PATH?new Response(jwt()):Response.json({userId:'private-user',email:'synthetic@example.test',steps:1234,samples:[1,2,3,4]})}) as typeof fetch;try{const origin='https://test.chatgpt.site',response=await handle(new Request(origin+'/mcp',{method:'POST',headers:{...ownerHeaders,'oai-authenticated-user-id':'owner-mcp',origin,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:7,method:'tools/call',params:{name:'garmin_get_steps',arguments:{start_date:'2026-12-05',end_date:'2026-12-05'}}})}),{DB:api,VAULT_KEY:secret,...ownerEnv,GARMIN_PERSONAL_API_KEY:'MOCK-ONLY-CANARY'}),result=await response.json() as any,content=JSON.parse(result.result.content[0].text);assert.equal(result.id,7);assert.equal(result.result.isError,false);assert.equal(content.steps,1234);assert.deepEqual(content.samples.items,[1,2,3]);assert.equal(content.userId,undefined);assert.equal(content.email,undefined);assert.equal(calls[0].authorization,'ApiKey MOCK-ONLY-CANARY');assert.ok(calls[1].url.startsWith(BASE+'/usersummary-service/stats/steps/daily/'));const rows=JSON.stringify(db.prepare('SELECT * FROM encrypted_records').all());for(const word of ['MOCK-ONLY-CANARY','synthetic@example.test','private-user','1234'])assert.ok(!rows.includes(word))}finally{globalThis.fetch=prior}});
+await test('Authenticated HTTP MCP tools/call returns a sanitized synthetic result',async()=>{const prior=globalThis.fetch,calls:{url:string,authorization:string|null}[]=[];globalThis.fetch=(async(input,init)=>{const url=String(input),authorization=new Headers(init?.headers).get('Authorization');calls.push({url,authorization});return url===BASE+TOKEN_PATH?new Response(jwt()):Response.json({userId:'private-user',email:'synthetic@example.test',steps:1234,samples:[1,2,3,4]})}) as typeof fetch;try{const origin='https://test.chatgpt.site',response=await handle(new Request(origin+'/mcp',{method:'POST',headers:{...ownerHeaders,'oai-authenticated-user-id':'owner-mcp',origin,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:7,method:'tools/call',params:{name:'garmin_get_steps',arguments:{start_date:'2026-12-05',end_date:'2026-12-05'}}})}),{DB:api,VAULT_KEY:secret,...ownerEnv,GARMIN_PERSONAL_API_KEY:'MOCK-ONLY-CANARY'}),result=await response.json() as any,content=JSON.parse(result.result.content[0].text);assert.equal(result.id,7);assert.equal(result.result.isError,false);assert.equal(content.steps,1234);assert.deepEqual(content.samples,{count:4});assert.equal(content.userId,undefined);assert.equal(content.email,undefined);assert.equal(calls[0].authorization,'ApiKey MOCK-ONLY-CANARY');assert.ok(calls[1].url.startsWith(BASE+'/usersummary-service/stats/steps/daily/'));const rows=JSON.stringify(db.prepare('SELECT * FROM encrypted_records').all());for(const word of ['MOCK-ONLY-CANARY','synthetic@example.test','private-user','1234'])assert.ok(!rows.includes(word))}finally{globalThis.fetch=prior}});
 await test('Transport errors return a safe message without leaking a managed key or raw error',async()=>{const client=new GarminClient(new MemoryStore(),async()=>{throw new Error('MOCK-ONLY-CANARY transport details')},'MOCK-ONLY-CANARY');await assert.rejects(()=>client.token(),e=>e instanceof SafeError&&e.message==='The Site could not connect to Garmin. Please try again later.'&&!e.message.includes('MOCK-ONLY-CANARY'))});
 await test('Owner verify uses only the managed key and returns no Garmin payload',async()=>{const prior=globalThis.fetch,calls:{url:string,authorization:string|null}[]=[];globalThis.fetch=(async(input,init)=>{const url=String(input),authorization=new Headers(init?.headers).get('Authorization');calls.push({url,authorization});return url===BASE+TOKEN_PATH?new Response(jwt()):Response.json({email:'synthetic@example.test',steps:1234})}) as typeof fetch;try{const origin='https://test.chatgpt.site',response=await handle(new Request(origin+'/api/garmin/verify',{method:'POST',headers:{...ownerHeaders,'oai-authenticated-user-id':'owner-verify',origin,'Content-Type':'application/json'},body:'{}'}),{DB:api,VAULT_KEY:secret,...ownerEnv,GARMIN_PERSONAL_API_KEY:'MOCK-ONLY-CANARY'}),text=await response.text();assert.equal(response.status,200);assert.match(text,/Garmin accepted the managed credential/);assert.ok(!text.includes('MOCK-ONLY-CANARY')&&!text.includes('synthetic@example.test')&&!text.includes('1234'));assert.equal(calls[0].url,BASE+TOKEN_PATH);assert.equal(calls[0].authorization,'ApiKey MOCK-ONLY-CANARY');assert.equal(calls[1].authorization?.startsWith('Bearer '),true)}finally{globalThis.fetch=prior}});
 await test('Clear data deletes only this owner records and preserves managed-secret status',async()=>{await vault.put('cache:synthetic',{steps:123});await vault.put('bearer',{access_token:'FAKE-ONLY'});const origin='https://test.chatgpt.site';const response=await handle(new Request(origin+'/api/garmin/disconnect',{method:'POST',headers:{...ownerHeaders,'oai-authenticated-user-id':'owner-A',origin,'Content-Type':'application/json'},body:'{}'}),{DB:api,VAULT_KEY:secret,...ownerEnv,GARMIN_PERSONAL_API_KEY:'MOCK-ONLY-CANARY'});const result=await response.json() as any;assert.equal(result.configured,true);assert.match(result.message,/remains configured/);assert.deepEqual(await vault.list(''),[]);assert.ok((await new Vault(api,secret,'owner-mcp','MOCK-ONLY-CANARY').list('')).length>0)});
@@ -335,5 +336,100 @@ await test('v16 sleep aliases, sample opt-in and typed composite output survive 
   assert.deepEqual(day, { date:'2026-12-05', daily_summary:{steps:4321}, sleep:{steps:4321}, hrv:{steps:4321} });
   const status = await new Service(new MemoryStore()).call('garmin_connection_status', {});
   assert.deepEqual(status, { configured:false, verified:false, method:'direct_personal_api' });
+});
+await test('Compact cache persists only reviewed fields and never satisfies raw reads', async () => {
+  const { api } = database(), vault = new Vault(api, secret, 'owner', 'fixture');
+  let steps = 100, requests = 0;
+  const payload = () => [{ calendarDate:'2026-12-05', steps, email:'private-fixture', latitude:43,
+    userProfile:{weight:90}, polyline:[43,-79], notes:'private-fixture' }];
+  const service = new Service(vault, {request: async () => { requests++; return payload(); }} as unknown as GarminClient, '2026-12-05');
+  const name = 'garmin_get_daily_summary', compact = () => service.call(name, {});
+  const legacy = 'cache:/usersummary-service/v2/dailysummaries:{"startDate":"2026-12-05","endDate":"2026-12-05"}';
+  await vault.put(legacy, {data:[{steps:-1}], expires:Date.now()+60000}, Date.now()+60000);
+  assert.equal((await compact()).items[0].steps, 100);
+  assert.equal((await compact()).items[0].steps, 100);
+  assert.equal(requests, 1);
+  const stored = await vault.list('cache:compact-v1:');
+  assert.equal(stored.length, 1);
+  assert.deepEqual(stored[0].value.data, [{calendarDate:'2026-12-05', steps:100}]);
+  steps = 200;
+  assert.deepEqual(await service.call(name, {raw:true}), payload());
+  assert.equal((await service.call(name, {raw:true, fields:['email']}))[0].email, 'private-fixture');
+  assert.equal(requests, 3);
+  assert.equal((await service.call(name, {refresh:true})).items[0].steps, 200);
+  assert.equal((await compact()).items[0].steps, 200);
+  assert.equal(requests, 4);
+  assert.deepEqual((await vault.list('cache:compact-v1:'))[0].value.data, [{ calendarDate:'2026-12-05', steps:200 }]);
+});
+
+await test('Sensitive detail reads and unrecognized shapes stay request-local', async () => {
+  const { api } = database(), vault = new Vault(api, secret, 'owner', 'fixture');
+  const fixture = { userProfile:{weight:81}, userData:{fitnessAge:53}, samples:[[43,-79]], description:'fixture-secret', steps:4 };
+  let calls = 0;
+  const service = new Service(vault, {request:async () => { calls++; return fixture; }} as unknown as GarminClient);
+  for (const name of ['garmin_get_sleep', 'garmin_get_user_settings', 'garmin_get_nutrition_log',
+    'garmin_get_menstrual_cycle_day', 'garmin_get_weight_entries', 'garmin_get_heart_rate', 'garmin_get_activity']) {
+    const args = name === 'garmin_get_activity' ? {activity_id:123} : {};
+    const before = calls;
+    const expected = { steps:4, samples:{ count:1, items:[{count:2}] } };
+    assert.deepEqual(await service.call(name, args), expected);
+    assert.deepEqual(await service.call(name, args), expected);
+    assert.deepEqual(await service.call(name, {...args,raw:true}), fixture);
+    assert.equal(calls - before, 3);
+  }
+  assert.deepEqual(await service.call('garmin_get_sleep', {include_raw:true}), fixture);
+  assert.equal((await vault.list('cache:')).length, 0);
+  // An otherwise cacheable endpoint with extra structured measurements must retain them in its output.
+  await service.call('garmin_get_daily_summary', {});
+  assert.equal((await vault.list('cache:')).length, 0);
+});
+
+await test('Sync warms minimized activity and daily records without truncating later trends', async () => {
+  const { api } = database(), vault = new Vault(api, secret, 'owner', 'fixture');
+  const rows = Array.from({length:7}, (_,i)=>({totalSteps:i+1, activeKilocalories:10, privateNote:'private-fixture'}));
+  const activity = { activityId:'23', activityName:'private-fixture', startLatitude:40, distance:500,
+    activityType:{ typeKey:'walking', privateNote:'private-fixture' } };
+  let reads = 0;
+  const service = new Service(vault, { request:async (path: string) => {
+    reads++; return path.startsWith('/activitylist') ? [activity] : {dailySummaries:rows};
+  }} as unknown as GarminClient, '2026-12-07');
+  const sync = await service.call('garmin_sync', {days:7});
+  assert.equal(sync.daily_summary_records, 7); assert.equal(sync.activity_records, 1);
+  const trends = await service.call('garmin_get_trends', {start_date:'2026-12-01',end_date:'2026-12-07'});
+  assert.equal(trends.totals.steps, 28); assert.equal(trends.daily_averages.steps, 4);
+  const overview = await service.call('garmin_recent_overview', {days:7});
+  assert.deepEqual(overview.activities.items[0], {activityId:'23', distance:500, activityType:{typeKey:'walking'}});
+  const cached = await vault.list('cache:');
+  assert.equal(cached.length, 2); assert.equal(reads, 2);
+  assert.ok(!JSON.stringify(cached).includes('private-fixture'));
+  assert.ok(!JSON.stringify(cached).includes('Latitude'));
+});
+
+await test('Owner maintenance deletes at most 32 expired parents while idle and never reads Garmin', async () => {
+  const { api, db } = database();
+  const own = new Vault(api, secret, 'owner-A', 'test'), other = new Vault(api, secret, 'owner-B', 'test');
+  const expiry = Date.now() + 60000;
+  // Seed future rows first so the existing opportunistic sweep does not remove the fixture.
+  await own.put('file:large', 'fixture-'.repeat(140000), expiry);
+  for (let i=0; i<35; i++) await own.put('cache:old'+i, {steps:i}, expiry);
+  await other.put('cache:other', {steps:9}, expiry);
+  await own.put('settings', {timeZone:'UTC'});
+  await own.put('cache:fresh', {steps:1}, expiry+60000);
+  db.prepare('UPDATE encrypted_records SET expires_at=0 WHERE expires_at=?').run(expiry);
+  const origin = 'https://fixture.invalid';
+  const cleanup = (requestOrigin = origin) => handle(new Request(origin+'/api/garmin/cleanup-expired', {
+    method:'POST', headers:{...ownerHeaders,origin:requestOrigin,'content-type':'application/json'}, body:'{}',
+  }), {DB:api,VAULT_KEY:secret,...ownerEnv});
+  assert.equal((await cleanup('https://other.invalid')).status, 403);
+  const sizes = [];
+  for (let i=0;i<3;i++) {
+    const response = await cleanup(); assert.equal(response.status, 200);
+    sizes.push((await response.json() as {deleted_records:number}).deleted_records);
+  }
+  assert.deepEqual(sizes, [32,4,0]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM encrypted_record_parts').get()?.n, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM encrypted_records WHERE expires_at=0').get()?.n, 1);
+  assert.deepEqual(await own.get('cache:fresh'), {steps:1});
+  assert.deepEqual(await own.get('settings'), {timeZone:'UTC'});
 });
 console.log(JSON.stringify({passed:true,checks:tests.length,toolMocks:35,tests},null,2));

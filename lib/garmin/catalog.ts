@@ -2,7 +2,7 @@ type Props=Record<string,any>;
 const date={type:'string',description:'YYYY-MM-DD, today, or yesterday; defaults to today.'};
 const range={start_date:date,end_date:date,days:{type:'integer',minimum:1,maximum:366,default:7}};
 const activity_id={type:['string','integer'],description:'Positive activity ID from search results.'};
-const shape={fields:{type:'array',items:{type:'string'},maxItems:40,description:'Select top-level or nested fields. Compact mode still applies the reviewed field list and size limits. Use raw=true for other fields.'},raw:{type:'boolean',default:false,description:'Opt in to the complete Garmin response. Compact results include reviewed measurements, dates and activity IDs.'},refresh:{type:'boolean',default:false,description:'Bypass the five-minute encrypted response cache.'}};
+const shape={fields:{type:'array',items:{type:'string'},maxItems:40,description:'Select top-level or nested fields. Compact mode still applies the reviewed field list and size limits. Use raw=true for other fields.'},raw:{type:'boolean',default:false,description:'Opt in to the complete Garmin response. Compact results include reviewed measurements, dates and activity IDs.'},refresh:{type:'boolean',default:false,description:'Refetch eligible compact projections. Raw and sensitive detail reads fetch directly.'}};
 const defs:[string,string,Props,string[]?][]=[
  ['garmin_get_user_settings','Read personal Garmin settings.',{}],
  ['garmin_search_activities','Search recorded activities, newest first. Use start for pagination.',{start:{type:'integer',minimum:0,maximum:100000,default:0},limit:{type:'integer',minimum:1,maximum:100,default:20},start_date:date,end_date:date,activity_type:{type:'string'},activity_sub_type:{type:'string'}}],
@@ -31,7 +31,7 @@ const defs:[string,string,Props,string[]?][]=[
  ['garmin_get_menstrual_cycle_summary','Read sensitive menstrual cycle summary only when explicitly requested.',{date}],
  ['garmin_get_menstrual_cycle_day','Read sensitive menstrual cycle day details only when explicitly requested.',{date,today_date:date}],
  ['garmin_connection_status','Check whether the direct Garmin credential is configured. Set verify=true to contact Garmin; otherwise this makes no network request.',{verify:{type:'boolean',default:false}}],
- ['garmin_sync','Fetch recent daily summaries and activities into the encrypted cache. Limited to 31 days.',{days:{type:'integer',minimum:1,maximum:31,default:7}}],
+ ['garmin_sync','Warm the encrypted compact cache with eligible daily summaries and activity-list fields. Limited to 31 days.',{days:{type:'integer',minimum:1,maximum:31,default:7}}],
  ['garmin_get_day','Get a consolidated daily summary, sleep, and HRV for one date.',{day:date,refresh:{type:'boolean',default:false}},['day']],
  ['garmin_list_activities','List activities in an inclusive date range, compatible with the upstream tool name.',{start_date:date,end_date:date,activity_type:{type:'string'},limit:{type:'integer',minimum:1,maximum:100,default:20},refresh:{type:'boolean',default:false}},['start_date','end_date']],
  ['garmin_get_training_status','Get aggregated training status and readiness for one date.',{day:date,refresh:{type:'boolean',default:false}},['day']],

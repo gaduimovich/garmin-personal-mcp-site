@@ -50,6 +50,13 @@ try {
     const migration = readFileSync(path.join('drizzle', file), 'utf8');
     for (const sql of migration.split('--> statement-breakpoint')) await db.prepare(sql.trim()).run();
   }
+  const home = await worker.dispatchFetch(origin + '/', { headers: owner });
+  assert.equal(home.status, 200);
+  const html = await home.text();
+  for (const label of ['Garmin connection', 'Verify connection', 'Delete expired cache', 'Clear saved data']) {
+    assert.ok(html.includes(label), 'minimal owner page is missing ' + label);
+  }
+  assert.ok(!html.includes('Every tool, within reach.'), 'legacy dashboard must not render');
   assert.equal((await rpc('tools/list')).tools.length, 35);
   const statusUrl = origin + '/api/garmin/status';
   assert.equal((await worker.dispatchFetch(statusUrl)).status, 401);
@@ -80,7 +87,14 @@ try {
   const parts = await db.prepare('SELECT count(*) AS n, max(length(payload)) AS largest FROM encrypted_record_parts').first();
   assert.ok(parts.n > 0 && parts.largest <= 1048576);
 
-  assert.equal((await post('/api/garmin/disconnect', {})).status, 200);
+  // Mark only the synthetic bearer and compact response expired, keeping the file for Clear.
+  await db.prepare('UPDATE encrypted_records SET expires_at=0 WHERE id NOT IN (SELECT id FROM encrypted_record_parts)').run();
+  const cleanup = await post('/api/garmin/cleanup-expired', {});
+  assert.equal(cleanup.status, 200);
+  assert.equal((await cleanup.json()).deleted_records, 2);
+  const cleared = await post('/api/garmin/disconnect', {});
+  assert.equal(cleared.status, 200);
+  assert.equal((await cleared.json()).verified_empty, true);
   assert.equal((await worker.dispatchFetch(resource.uri, { headers: owner })).status, 404);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM encrypted_record_parts').first()).n, 0);
   assert.equal(requests, 3);

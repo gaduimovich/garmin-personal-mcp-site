@@ -2,6 +2,7 @@ import {GarminClient,SafeError,MAX_JSON} from './client';
 import {parse,iso,today,dateRange,shift} from './tools';
 import type {Storage} from './vault';
 import { Buffer } from 'node:buffer';
+import { compactCacheKind, projectCompactResponse, trendAliases } from './cache';
 import { MAX_SUMMARY_ITEMS, projection, selectRaw, summarize } from './output';
 export { summarize } from './output';
 
@@ -18,9 +19,9 @@ function recordCount(value:any):number{
  return Object.keys(value).length?1:0;
 }
 function trendSummary(value:any,start:string,end:string){
- const list=rows(value), aliases:Record<string,string[]>={steps:['steps','totalSteps'],distance_meters:['distance_meters','totalDistanceMeters','totalDistance'],total_calories:['totalCalories','totalKilocalories','totalCaloriesBurned'],active_calories:['activeCalories','activeKilocalories'],resting_heart_rate:['restingHeartRate','restingHeartRateInBeatsPerMinute'],average_stress:['averageStress','averageStressLevel'],body_battery:['bodyBattery','bodyBatteryLevel'],moderate_intensity_minutes:['moderateIntensityMinutes'],vigorous_intensity_minutes:['vigorousIntensityMinutes']};
+ const list=rows(value);
  const totals:Record<string,number>={},daily_averages:Record<string,number>={};
- for(const [out,keys]of Object.entries(aliases)){
+ for(const [out,keys]of Object.entries(trendAliases)){
   const values=list.map(row=>keys.map(key=>row?.[key]).find(v=>typeof v==='number')).filter((v):v is number=>typeof v==='number');
   if(values.length){totals[out]=Math.round(values.reduce((a,b)=>a+b,0)*100)/100;daily_averages[out]=Math.round(totals[out]/values.length*100)/100}
  }
@@ -37,20 +38,33 @@ async function compositeReads(reads: Promise<any>[]) {
 
 export class Service {
  constructor(private store:Storage,private client=new GarminClient(store),private now=today()){}
- async read(path: string, q: Record<string, unknown>, refresh: boolean) {
-   const key = 'cache:' + path + ':' + JSON.stringify(q);
+ private async read(path: string, q: Record<string, unknown>, refresh: boolean, raw: boolean) {
+   const kind = raw ? undefined : compactCacheKind(path);
+   if (!kind) return this.client.request(path, q);
+   // Keep the cache: prefix for credential isolation; never reuse a v17 full response.
+   const key = 'cache:compact-v1:' + path + ':' + JSON.stringify(q);
    if (!refresh) {
      const old = await this.store.get(key);
      if (old?.expires > Date.now()) return old.data;
    }
    const data = await this.client.request(path, q);
+   const compact = projectCompactResponse(data, kind);
+   if (compact === undefined) {
+     // Invalidate an earlier reusable projection if refresh finds a different shape.
+     if (refresh) await this.store.put(key, null, 0);
+     return data;
+   }
    const expires = Date.now() + 300000;
-   await this.store.put(key, { data, expires }, expires);
-   return data;
+   await this.store.put(key, { data: compact, expires }, expires);
+   return compact;
  }
 
  async call(name:string,input:unknown){
- const a=parse(name,input),date=iso(a.date??a.day,this.now),range=()=>dateRange(a,this.now),get=(p:string,q:Record<string,any>={})=>this.read(p,q,a.refresh);
+ const a=parse(name,input),date=iso(a.date??a.day,this.now),range=()=>dateRange(a,this.now);
+ const raw = a.raw || a.include_raw;
+ // Sync returns counts and warms eligible projections even when its own result is requested raw.
+ const sync = name === 'garmin_sync';
+ const get = (p: string, q: Record<string, unknown> = {}) => this.read(p, q, a.refresh || (sync && raw), raw && !sync);
  const fields = projection(a.fields);
  const shape = (value: any) => (a.raw || a.include_raw) ? selectRaw(value, fields) : summarize(value, 0, fields);
  let data:any;

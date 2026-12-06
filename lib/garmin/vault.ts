@@ -10,6 +10,9 @@ export interface Storage {
 const enc = new TextEncoder();
 // D1 limits each row to 2 MB. Split the authenticated envelope before binding SQL values.
 const PART_CHARS = 1024 * 1024;
+export const EXPIRY_BATCH = 32;
+const deleteExpired = `DELETE FROM encrypted_records WHERE id IN
+  (SELECT id FROM encrypted_records WHERE owner=? AND expires_at<=? ORDER BY expires_at LIMIT ?)`;
 
 export class Vault implements Storage {
   private aes?: Promise<CryptoKey>;
@@ -97,9 +100,7 @@ export class Vault implements Storage {
     }
     const sweep = expiresAt !== undefined && !this.swept;
     if (sweep) {
-      statements.push(this.db.prepare(`DELETE FROM encrypted_records WHERE id IN
-        (SELECT id FROM encrypted_records WHERE owner=? AND expires_at<=? ORDER BY expires_at LIMIT 32)`)
-        .bind(owner, Date.now()));
+      statements.push(this.db.prepare(deleteExpired).bind(owner, Date.now(), EXPIRY_BATCH));
     }
     if (statements.length === 1) await statements[0].run();
     else await this.db.batch(statements);
@@ -117,6 +118,19 @@ export class Vault implements Storage {
       if (item?.key.startsWith(prefix) && await this.id(item.key) === id) out.push(item);
     }
     return out;
+  }
+
+  async cleanupExpired() {
+    // RETURNING counts parent records only, regardless of the number of file parts.
+    const rows = await this.db.prepare(deleteExpired + ' RETURNING 1 AS removed')
+      .bind(await this.owner(), Date.now(), EXPIRY_BATCH).all();
+    return rows.results.length;
+  }
+
+  async hasRecords() {
+    const row = await this.db.prepare('SELECT 1 FROM encrypted_records WHERE owner=? LIMIT 1')
+      .bind(await this.owner()).first();
+    return row !== null;
   }
 
   async clear() {

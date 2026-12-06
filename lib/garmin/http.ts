@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { Vault, type Storage } from './vault';
+import { EXPIRY_BATCH, Vault, type Storage } from './vault';
 import { GarminClient, SafeError, limited } from './client';
 import { Service } from './service';
 import { tools, today } from './tools';
@@ -151,15 +151,20 @@ export async function handle(request: Request, env: Runtime) {
       return json({ discovery: discovery.result, tools: names, verified: names.length === tools.length && tools.every((tool, i) => names[i] === tool.name) });
     }
     if (action === 'mock-tests') return json(await runMocks());
-    if (!['disconnect', 'verify', 'call'].includes(action)) return json({ error: 'Unknown endpoint.' }, 404);
+    if (!['disconnect', 'cleanup-expired', 'verify', 'call'].includes(action)) return json({ error: 'Unknown endpoint.' }, 404);
     await ensureStorage(env.DB);
     const release = await store.lock();
     try {
+      if (action === 'cleanup-expired') {
+        const deleted = await store.cleanupExpired();
+        return json({ deleted_records: deleted, limit: EXPIRY_BATCH, message: `Removed ${deleted} expired records.` });
+      }
       if (action === 'disconnect') {
         await store.clear();
+        if (await store.hasRecords()) throw new SafeError('Could not verify that all saved records were cleared.');
         const configured = !!env.GARMIN_PERSONAL_API_KEY;
         const keyStatus = configured ? 'The managed Garmin key remains configured in Site settings.' : 'No managed Garmin key is configured.';
-        return json({ configured, message: 'Encrypted bearer tokens and cached Garmin data were deleted. ' + keyStatus });
+        return json({ configured, verified_empty: true, message: 'Clear verified: no saved records remain for this owner under the current vault key. ' + keyStatus });
       }
       if (action === 'verify') {
         await new GarminClient(store, undefined, env.GARMIN_PERSONAL_API_KEY).request('/userprofile-service/userprofile/settings');
