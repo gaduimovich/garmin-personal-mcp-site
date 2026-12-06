@@ -15,6 +15,14 @@ const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options'
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers });
 
 const readySchemas = new WeakMap<D1Database, Promise<boolean>>();
+// A separate singleton, unaffected by cache cleanup, key rotations, or Clear saved data.
+const createOwnerPin = `CREATE TABLE IF NOT EXISTS garmin_owner_pin (
+  slot integer PRIMARY KEY NOT NULL CHECK (slot = 1), user_id text NOT NULL
+)`;
+async function pinnedOwner(db: D1Database) {
+  return (await db.prepare('SELECT user_id FROM garmin_owner_pin WHERE slot=1').first<{ user_id: string }>())?.user_id;
+}
+
 // Only used for the blank local/template database path; hosted databases
 // install these same triggers via the append-only migration.
 const leaseCleanupTriggers = [
@@ -51,6 +59,7 @@ async function prepareStorage(db: D1Database) {
     db.prepare('CREATE TABLE IF NOT EXISTS encrypted_records (id text PRIMARY KEY NOT NULL, owner text NOT NULL, payload text NOT NULL, expires_at integer)'),
     db.prepare('CREATE TABLE IF NOT EXISTS encrypted_record_parts (id text NOT NULL REFERENCES encrypted_records(id) ON DELETE CASCADE, part integer NOT NULL, payload text NOT NULL, PRIMARY KEY(id,part))'),
     db.prepare('CREATE INDEX IF NOT EXISTS records_owner_expiry ON encrypted_records(owner,expires_at)'),
+    db.prepare(createOwnerPin),
     ...leaseCleanupTriggers.map(sql => db.prepare(sql)),
   ]);
   return true;
@@ -125,32 +134,64 @@ export async function rpc(msg: any, store: Storage | null, origin: string, now?:
   } catch (e) { return ok({ content: [{ type: 'text', text: safe(e) }], isError: true }); }
 }
 
-function accessError(request: Request, env: Runtime, user: string | null): AccessError | undefined {
-  if (!user) return { status: 401, message: 'Sign in to the personal Site.' };
+const signIn: AccessError = { status: 401, message: 'Sign in to the personal Site.' };
+const ownerOnly: AccessError = { status: 403, message: 'This Garmin connection is restricted to its owner.' };
+const ownerSetup: AccessError = { status: 503, message: 'Pin your ChatGPT account on the private Garmin Site before using its tools.' };
+const storageUnavailable: AccessError = { status: 503, message: 'Encrypted storage is not configured.' };
+const deniedReply = (error: AccessError) => json({ error: error.message }, error.status);
+
+function hasEnrollmentEmail(request: Request, env: Runtime) {
   const owner = env.GARMIN_OWNER_EMAIL?.trim().toLowerCase();
-  if (!owner) return { status: 503, message: 'Configure GARMIN_OWNER_EMAIL in the private Site settings.' };
-  if (request.headers.get('oai-authenticated-user-email')?.trim().toLowerCase() !== owner) {
-    return { status: 403, message: 'This Garmin connection is restricted to its owner.' };
-  }
-  if (!env.DB || !env.VAULT_KEY) return { status: 503, message: 'Encrypted storage is not configured.' };
+  return !!owner && request.headers.get('oai-authenticated-user-email')?.trim().toLowerCase() === owner;
 }
 
 export async function handle(request: Request, env: Runtime) {
   const url = new URL(request.url), user = request.headers.get('oai-authenticated-user-id');
-  const denied = accessError(request, env, user);
-  const store = !denied && user ? new Vault(env.DB, env.VAULT_KEY, user, env.GARMIN_PERSONAL_API_KEY) : null;
   try {
     if (url.pathname === '/mcp') {
       if (request.method !== 'POST') return json({ error: 'Use MCP JSON-RPC POST.' }, 405);
       const origin = request.headers.get('origin');
       if ((origin !== null && origin !== url.origin) || request.headers.get('sec-fetch-site') === 'cross-site') return json({ error: 'Invalid origin.' }, 403);
       const msg = await body(request);
-      if (store && msg?.jsonrpc === '2.0' && msg.method === 'tools/call') await ensureStorage(env.DB);
-      return await rpc(msg, store, url.origin, undefined, env.GARMIN_PERSONAL_API_KEY, denied);
+      // Discovery is schema-only and is used by Sites during publication.
+      if (msg?.jsonrpc !== '2.0' || msg.method !== 'tools/call') return rpc(msg, null, url.origin);
+      if (!user) return rpc(msg, null, url.origin, undefined, undefined, signIn);
+      if (!env.DB || !env.VAULT_KEY) return rpc(msg, null, url.origin, undefined, undefined, storageUnavailable);
+      const pin = await pinnedOwner(env.DB);
+      if (pin !== user) return rpc(msg, null, url.origin, undefined, undefined,
+        !pin && hasEnrollmentEmail(request, env) ? ownerSetup : ownerOnly);
+      await ensureStorage(env.DB);
+      return await rpc(msg, new Vault(env.DB, env.VAULT_KEY, user, env.GARMIN_PERSONAL_API_KEY),
+        url.origin, undefined, env.GARMIN_PERSONAL_API_KEY);
     }
-    if (denied) return json({ error: denied.message }, denied.status);
-    if (!store) return json({ error: 'Encrypted storage is not configured.' }, 503);
+    if (!user) return deniedReply(signIn);
+    if (!env.DB || !env.VAULT_KEY) return deniedReply(storageUnavailable);
     const action = url.pathname.slice('/api/garmin/'.length);
+    const pinOwner = action === 'pin-owner' && request.method === 'POST';
+    const getStatus = action === 'status' && request.method === 'GET';
+    const enrollmentEmail = (pinOwner || getStatus) && hasEnrollmentEmail(request, env);
+    // Blank local databases may be initialized during owner setup. Live databases
+    // get the table from the additive migration; no fallback grants data access.
+    if (enrollmentEmail) await ensureStorage(env.DB);
+    const pin = await pinnedOwner(env.DB);
+    if (pinOwner) {
+      if (pin) return pin === user ? json({ error: 'An owner is already pinned.' }, 409) : deniedReply(ownerOnly);
+      if (!enrollmentEmail) return deniedReply(ownerOnly);
+      if (request.headers.get('origin') !== url.origin || request.headers.get('sec-fetch-site') === 'cross-site') {
+        return json({ error: 'Invalid origin.' }, 403);
+      }
+      const input: unknown = await body(request);
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length) {
+        return json({ error: 'Owner pinning does not accept input.' }, 400);
+      }
+      const inserted = await env.DB.prepare('INSERT INTO garmin_owner_pin (slot,user_id) VALUES (1,?) ON CONFLICT(slot) DO NOTHING')
+        .bind(user).run();
+      if (!inserted.meta.changes) return json({ error: 'An owner is already pinned.' }, 409);
+      return json({ message: 'Garmin is now pinned to your ChatGPT account.' });
+    }
+    if (!pin && enrollmentEmail && getStatus) return json({ owner_pin_required: true });
+    if (pin !== user) return deniedReply(ownerOnly);
+    const store = new Vault(env.DB, env.VAULT_KEY, user, env.GARMIN_PERSONAL_API_KEY);
     if (action === 'status' && request.method === 'GET') {
       const automatic_cleanup = await ensureStorage(env.DB);
       const settings = await store.get('settings'), timeZone = settings?.timeZone ?? 'UTC';
