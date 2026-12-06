@@ -17,7 +17,7 @@ On the signed-in Site's Connection page, **Verify Garmin connection** sends the 
 ## Create your own personal Site
 
 1. Fork or clone this repository and create a new **private** ChatGPT Site with Sites hosting enabled.
-2. Enable the Site's D1 database binding named `DB` and retain MCP capability in `.openai/hosting.json`. Replace its `project_id` with the ID returned by Sites for your new Site.
+2. Enable the Site's D1 database binding named `DB`, then run `npm run site:init -- <project_id> --replace` with the ID returned by Sites. This updates `.openai/hosting.json` from the included template, retaining the MCP capability.
 3. Apply the SQL migration in `drizzle/0000_noisy_glorian.sql` to the Site's D1 database, then build and publish the Worker using the Sites source workflow.
 4. In the Site's managed production secrets, add `VAULT_KEY` as base64 for 32 cryptographically random bytes and add `GARMIN_PERSONAL_API_KEY` from Garmin. Keep the audience owner-only. Secret changes require a new deployment.
 5. Sign in to the private Site and connect its auto-created MCP plugin in ChatGPT.
