@@ -1,18 +1,148 @@
-export interface Storage { get(key:string):Promise<any>; put(key:string,value:any):Promise<void>; list(prefix:string):Promise<{key:string,value:any}[]>; clear():Promise<void>; lock():Promise<()=>Promise<void>> }
+import { Buffer } from 'node:buffer';
+
+export interface Storage {
+  get(key: string): Promise<any>;
+  put(key: string, value: any, expiresAt?: number): Promise<void>;
+  clear(): Promise<void>;
+  lock(): Promise<() => Promise<void>>;
+}
+
 const enc = new TextEncoder();
-function bytes(s:string){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
-function b64(a:Uint8Array){return btoa(String.fromCharCode(...a))}
+// D1 limits each row to 2 MB. Split the authenticated envelope before binding SQL values.
+const PART_CHARS = 1024 * 1024;
+
 export class Vault implements Storage {
-  constructor(private db:D1Database, private secret:string, private user:string){}
-  private async key(){ if(!this.secret || bytes(this.secret).length!==32) throw new Error('Encryption is not configured'); return crypto.subtle.importKey('raw',bytes(this.secret),'AES-GCM',false,['encrypt','decrypt']) }
-  private async hash(s:string){const k=await crypto.subtle.importKey('raw',bytes(this.secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);return b64(new Uint8Array(await crypto.subtle.sign('HMAC',k,enc.encode(s))))}
-  private owner(){return this.hash('owner:'+this.user)}
-  private id(k:string){return this.hash('record:'+this.user+':'+k)}
-  async seal(value:any,id:string){const iv=crypto.getRandomValues(new Uint8Array(12)); const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(id)},await this.key(),enc.encode(JSON.stringify(value)));return 'v1.'+b64(iv)+'.'+b64(new Uint8Array(cipher))}
-  async open(payload:string,id:string){const [v,iv,cipher]=payload.split('.');if(v!=='v1')throw new Error('Invalid encryption version');return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(iv),additionalData:enc.encode(id)},await this.key(),bytes(cipher))))}
-  async get(key:string){const id=await this.id(key);const r=await this.db.prepare('SELECT payload FROM encrypted_records WHERE id=? AND owner=?').bind(id,await this.owner()).first<{payload:string}>();return r ? (await this.open(r.payload,id)).value : null}
-  async put(key:string,value:any){const id=await this.id(key); await this.db.prepare('INSERT INTO encrypted_records (id,owner,payload) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload').bind(id,await this.owner(),await this.seal({key,value},id)).run()}
-  async list(prefix:string){const r=await this.db.prepare('SELECT id,payload FROM encrypted_records WHERE owner=?').bind(await this.owner()).all<{id:string,payload:string}>(); const out=[];for(const x of r.results){const item=await this.open(x.payload,x.id);if(item.key.startsWith(prefix))out.push(item)}return out}
-  async clear(){await this.db.prepare('DELETE FROM encrypted_records WHERE owner=?').bind(await this.owner()).run()}
-  async lock(){const owner=await this.owner(),nonce=crypto.randomUUID();const r=await this.db.prepare('INSERT INTO leases (owner,nonce,until) VALUES (?,?,?) ON CONFLICT(owner) DO UPDATE SET nonce=excluded.nonce,until=excluded.until WHERE leases.until < ?').bind(owner,nonce,Date.now()+600000,Date.now()).run();if(!r.meta.changes)throw new Error('Another request is running. Try again shortly.');return async()=>{await this.db.prepare('DELETE FROM leases WHERE owner=? AND nonce=?').bind(owner,nonce).run()}}
+  private aes?: Promise<CryptoKey>;
+  private hmac?: Promise<CryptoKey>;
+  private ownerHash?: Promise<string>;
+  private connectionHash?: Promise<string>;
+  private swept = false;
+  private leaseNonce?: string;
+
+  constructor(private db: D1Database, private secret: string, private user: string, private apiKey?: string) {}
+
+  private keyBytes() {
+    const raw = Uint8Array.from(atob(this.secret), c => c.charCodeAt(0));
+    if (raw.length !== 32) throw new Error('Encryption is not configured');
+    return raw;
+  }
+
+  private key() {
+    return this.aes ??= crypto.subtle.importKey('raw', this.keyBytes(), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  }
+
+  private async hash(text: string) {
+    this.hmac ??= crypto.subtle.importKey('raw', this.keyBytes(), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return Buffer.from(await crypto.subtle.sign('HMAC', await this.hmac, enc.encode(text))).toString('base64');
+  }
+
+  private owner() { return this.ownerHash ??= this.hash('owner:' + this.user); }
+  private async id(key: string) {
+    if (this.apiKey && (key === 'bearer' || key.startsWith('cache:') || key.startsWith('file:'))) {
+      this.connectionHash ??= this.hash('garmin-credential:' + this.apiKey);
+      return this.hash('record:v2:' + JSON.stringify([this.user, await this.connectionHash, key]));
+    }
+    return this.hash('record:' + this.user + ':' + key);
+  }
+
+  async seal(value: unknown, id: string) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cipher = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: enc.encode(id) }, await this.key(), enc.encode(JSON.stringify(value)),
+    );
+    return 'v1.' + Buffer.from(iv).toString('base64') + '.' + Buffer.from(cipher).toString('base64');
+  }
+
+  async open(payload: string, id: string) {
+    const [version, iv, cipher] = payload.split('.');
+    if (version !== 'v1') throw new Error('Invalid encryption version');
+    const plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: Buffer.from(iv, 'base64'), additionalData: enc.encode(id) },
+      await this.key(), Buffer.from(cipher, 'base64'),
+    );
+    return JSON.parse(new TextDecoder().decode(plain));
+  }
+
+  private async read(id: string) {
+    // Both arms use the same SQLite snapshot, including during a refresh or disconnect.
+    const result = await this.db.prepare(`
+      WITH record AS (SELECT id, payload FROM encrypted_records
+        WHERE id=? AND owner=? AND (expires_at IS NULL OR expires_at>?))
+      SELECT 0 AS part, payload FROM record
+      UNION ALL SELECT p.part, p.payload FROM encrypted_record_parts p JOIN record r ON p.id=r.id
+      ORDER BY part`).bind(id, await this.owner(), Date.now()).all<{ payload: string }>();
+    if (!result.results.length) return null;
+    return this.open(result.results.map(row => row.payload).join(''), id);
+  }
+
+  async get(key: string) { return (await this.read(await this.id(key)))?.value ?? null; }
+
+  async put(key: string, value: unknown, expiresAt?: number) {
+    const [id, owner] = await Promise.all([this.id(key), this.owner()]);
+    const payload = await this.seal({ key, value }, id);
+    // REPLACE cascades to any old parts. The batch commits the replacement and all new parts atomically.
+    const first = payload.slice(0, PART_CHARS);
+    const insert = 'INSERT OR REPLACE INTO encrypted_records (id,owner,payload,expires_at)';
+    // A lost lease yields NULL for the required owner, aborting the whole batch.
+    // This prevents a delayed Garmin response from restoring data after Clear.
+    const record = this.leaseNonce
+      ? this.db.prepare(insert + ` VALUES (?,(SELECT owner FROM leases
+          WHERE owner=? AND nonce=? AND until>?),?,?)`)
+          .bind(id, owner, this.leaseNonce, Date.now(), first, expiresAt ?? null)
+      : this.db.prepare(insert + ' VALUES (?,?,?,?)').bind(id, owner, first, expiresAt ?? null);
+    const statements = [record];
+    for (let start = PART_CHARS; start < payload.length; start += PART_CHARS) {
+      statements.push(this.db.prepare('INSERT INTO encrypted_record_parts (id,part,payload) VALUES (?,?,?)')
+        .bind(id, start / PART_CHARS, payload.slice(start, start + PART_CHARS)));
+    }
+    const sweep = expiresAt !== undefined && !this.swept;
+    if (sweep) {
+      statements.push(this.db.prepare(`DELETE FROM encrypted_records WHERE id IN
+        (SELECT id FROM encrypted_records WHERE owner=? AND expires_at<=? ORDER BY expires_at LIMIT 32)`)
+        .bind(owner, Date.now()));
+    }
+    if (statements.length === 1) await statements[0].run();
+    else await this.db.batch(statements);
+    if (sweep) this.swept = true;
+  }
+
+  async list(prefix: string) {
+    const rows = await this.db.prepare('SELECT id FROM encrypted_records WHERE owner=? AND (expires_at IS NULL OR expires_at>?)')
+      .bind(await this.owner(), Date.now()).all<{ id: string }>();
+    const out = [];
+    for (const { id } of rows.results) {
+      const item = await this.read(id);
+      // The owner index spans rotations so Clear can remove every generation.
+      // Return only records addressable by get() with the current credential.
+      if (item?.key.startsWith(prefix) && await this.id(item.key) === id) out.push(item);
+    }
+    return out;
+  }
+
+  async clear() {
+    const owner = await this.owner();
+    if (!this.leaseNonce) {
+      await this.db.prepare('DELETE FROM encrypted_records WHERE owner=?').bind(owner).run();
+      return;
+    }
+    const lease = 'SELECT owner FROM leases WHERE owner=? AND nonce=? AND until>?';
+    const args = [owner, this.leaseNonce, Date.now()] as const;
+    const removed = await this.db.prepare('DELETE FROM encrypted_records WHERE owner=(' + lease + ')').bind(...args).run();
+    if (!removed.meta.changes && !await this.db.prepare(lease).bind(...args).first()) {
+      throw new Error('The request no longer holds the storage lease.');
+    }
+  }
+
+  async lock() {
+    const owner = await this.owner(), nonce = crypto.randomUUID(), now = Date.now();
+    const lease = await this.db.prepare(`INSERT INTO leases (owner,nonce,until) VALUES (?,?,?)
+      ON CONFLICT(owner) DO UPDATE SET nonce=excluded.nonce,until=excluded.until WHERE leases.until < ?`)
+      .bind(owner, nonce, now + 600000, now).run();
+    if (!lease.meta.changes) throw new Error('Another request is running. Try again shortly.');
+    this.leaseNonce = nonce;
+    return async () => {
+      await this.db.prepare('DELETE FROM leases WHERE owner=? AND nonce=?').bind(owner, nonce).run();
+      if (this.leaseNonce === nonce) this.leaseNonce = undefined;
+    };
+  }
 }

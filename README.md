@@ -2,7 +2,7 @@
 
 An unofficial, personal Garmin Connect MCP server hosted entirely by ChatGPT Sites. It calls Garmin's Personal API directly from the Site's server; there is no local relay, public credential form, or shared Garmin database. Live credential compatibility has not been verified.
 
-This project implements 35 MCP tools: the 26 endpoint-specific names supplied for the deployment, plus nine operations matching the linked upstream's composite tool names. Responses are bounded summaries by default, and personal identifiers are omitted. Set `raw: true` on an individual call to opt into the complete response. Activity-file downloads also require `raw: true`.
+This project implements 35 MCP tools: the 26 endpoint-specific names supplied for the deployment, plus nine operations matching the linked upstream's composite tool names. Default responses contain reviewed measurements, dates and activity IDs. The `fields` argument narrows that summary. Set `raw: true` on an individual call to opt into the complete response. Activity-file downloads also require `raw: true`.
 
 ## Use the test Site
 
@@ -20,8 +20,8 @@ On the signed-in Site's Connection page, **Verify Garmin connection** sends the 
 
 1. Clone this repository and create a new **private** ChatGPT Site with Sites hosting enabled. The personal repo is private; grant your own account access before cloning.
 2. Enable the Site's D1 database binding named `DB`, then run `npm run site:init -- <project_id> --replace` with the ID returned by Sites. This updates `.openai/hosting.json` from the included template, retaining the MCP capability.
-3. The Site creates its two D1 tables on the first authenticated request. Build and publish the Worker using the Sites source workflow; `drizzle/0000_noisy_glorian.sql` remains available as the schema reference and test fixture.
-4. In the Site's managed production secrets, add `VAULT_KEY` as base64 for 32 cryptographically random bytes and add a credential supported by the direct Personal API flow as `GARMIN_PERSONAL_API_KEY`. Keep the audience owner-only. Secret changes require a new deployment. Do not use the upstream server's `GARMIN_MCP_API_KEY` here. Live Garmin compatibility remains unverified.
+3. A new database can initialize on first owner use or be provisioned with the migrations under `drizzle/` in order. For an existing v16 database with the original two tables, apply only the pending `0001_encrypted_record_retention.sql` before serving the new Worker. It adds a nullable expiry column, a parts table and an owner/expiry index. Existing ciphertext and leases are preserved. Leave the existing vault and Garmin keys in place.
+4. In the Site's managed production secrets, add `VAULT_KEY` as base64 for 32 cryptographically random bytes and add a credential supported by the direct Personal API flow as `GARMIN_PERSONAL_API_KEY`. Set `GARMIN_OWNER_EMAIL` to the owner's verified ChatGPT email and keep the audience owner-only. Secret changes require a new deployment. Do not use the upstream server's `GARMIN_MCP_API_KEY` here. Live Garmin compatibility remains unverified.
 5. Sign in to the private Site and connect its auto-created MCP plugin in ChatGPT.
 
 Example Vault key generation on a system with OpenSSL:
@@ -77,21 +77,29 @@ The upstream names `garmin_get_sleep` and `garmin_get_activity` are supported by
 
 ## Encryption and access
 
-- Health responses and bearer tokens stored in D1 use AES-256-GCM with a fresh random 96-bit nonce per write. The record key and owner index are HMAC-derived; the database stores no plaintext health values or Garmin credential.
-- The Site requires an authenticated ChatGPT identity for API routes and scopes D1 records to that identity. The Site's own access policy must remain private and owner-only because its managed Garmin secret is shared by the server runtime.
-- Garmin requests use fixed HTTPS origins, reject redirects, apply timeouts and response-size limits, and return generic upstream errors without response bodies.
-- The MCP endpoint exposes tool schemas through `tools/list` and supports calls through `/mcp`. Sites authenticates requests before dispatching them.
+- Sites authenticates requests before dispatch and supplies the verified identity headers. Private routes require both a Site-scoped user ID and the configured owner email. A missing owner setting closes access to data. Use this Worker behind Sites authentication and keep the Site owner-private.
+- D1 stores AES-256-GCM ciphertext with a fresh random 96-bit nonce and authenticated record ID. The owner index and record IDs are keyed hashes. Record lengths, part counts and expiration times are visible to the database. Bearers, caches and files are scoped to the user and Garmin credential. Rotating the credential starts a fresh cache and invalidates previous download links.
+- Cache reads expire after five minutes and file downloads after fifteen. The first expiring write in each request can remove up to 32 expired records for its owner. Idle databases can retain expired ciphertext. **Clear saved data** also removes records created before expiry indexing and their file parts. Previously delivered chat results and downloads have their own retention.
+- Upstream requests use a fixed Garmin HTTPS origin, explicit redirect rejection, timeouts, byte limits and disabled fetch caching. Tool discovery reads only public schema metadata. Errors exclude Garmin response bodies.
 
-## Local checks
+## Local and recurring checks
 
-These checks use only in-memory synthetic Garmin responses and a fake key. They never contact Garmin or require a real key.
+The tests inject synthetic Garmin responses. The built Worker runs against local D1 on loopback.
 
 ```sh
-npx tsc --noEmit
-node scripts/test-garmin.mjs
+npm ci --include=dev --include=optional --ignore-scripts
+npm audit --package-lock-only --include=dev --audit-level=low
+npm run typecheck
+npm run test:garmin
+npm run build
+npm run test:worker
 ```
 
-The mock suite exercises all 35 tools, including all 26 supplied deployment names and all nine upstream-compatible operations. Integration checks cover SQLite ciphertext, owner scoping, access failures, MCP discovery and an authenticated synthetic HTTP `tools/call`, managed-key verification without payload return, credential exchange formatting, redirects, safe errors, response summaries, and download opt-in. A passing mock suite does not prove that a live Garmin credential works.
+The lockfile audit queries the npm advisory registry. The regression suite covers all 35 tools, owner authorization, encryption, expiry, raw opt-in, redirect rejection and cache behavior. The Worker test verifies a 4 MiB activity file through both MCP and HTTP and checks that clearing storage removes its parts.
+
+The repository includes a GitHub Actions workflow for pull requests, pushes to `main`, manual runs and a daily 08:23 UTC check. It uses a read-only repository token and synthetic inputs. Dependabot is configured to check npm dependencies and GitHub Actions every Monday. GitHub runs schedules and reads Dependabot configuration from the default branch. Repository-level Dependabot alerts and automated security fixes are separate GitHub settings.
+
+The audit findings, measurements and proposed sharing mode are in the [security review](docs/garmin-security-review.md).
 
 ## Garmin compatibility
 
