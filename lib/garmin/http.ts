@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { EXPIRY_BATCH, Vault, type Storage } from './vault';
 import { GarminClient, SafeError, limited } from './client';
 import { Service } from './service';
-import { tools, today } from './tools';
+import { tools, today, parse } from './tools';
 import { runMocks } from './mock';
 
 export interface Runtime {
@@ -109,11 +109,14 @@ export async function rpc(msg: any, store: Storage | null, origin: string, now?:
     const release = await store.lock();
     try {
       const result = await call(store, msg.params?.name, msg.params?.arguments, apiKey, now);
-      if (msg.params?.name === 'garmin_download_activity_file' && result?.blob && result?.download_path) {
+      if (msg.params?.name === 'garmin_download_activity_file' && result?.blob) {
         const { blob, ...meta } = result;
-        const uri = origin + meta.download_path;
+        const activityId = parse(msg.params.name, msg.params.arguments).activity_id;
+        const uri = store instanceof Vault
+          ? origin + await store.exportLink(activityId)
+          : 'urn:garmin:activity-export:' + activityId;
         return ok({ content: [
-          { type: 'text', text: JSON.stringify({ ...meta, download_url: uri }) },
+          { type: 'text', text: JSON.stringify({ ...meta, ...(store instanceof Vault ? { download_url: uri } : {}) }) },
           { type: 'resource', resource: { uri, mimeType: 'application/zip', blob } },
         ], isError: false });
       }
@@ -154,15 +157,18 @@ export async function handle(request: Request, env: Runtime) {
       return json({ configured: !!env.GARMIN_PERSONAL_API_KEY, encryption: 'AES-256-GCM', tool_count: tools.length, automatic_cleanup, timeZone, server_date: today(timeZone) });
     }
     if (action.startsWith('files/') && request.method === 'GET') {
-      const id = action.slice(6);
-      if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) return json({ error: 'Invalid file.' }, 400);
       if (!env.GARMIN_PERSONAL_API_KEY) return json({ error: 'Garmin connection is not configured.' }, 503);
+      const id = await store.exportActivityId(action.slice(6));
+      if (!id) return json({ error: 'Download expired. Request it again.' }, 404);
       await ensureStorage(env.DB);
-      const file = await store.get('file:' + id);
-      if (!file || file.expires <= Date.now()) return json({ error: 'Download expired. Request it again.' }, 404);
-      return new Response(Buffer.from(file.blob, 'base64'), { headers: {
-        ...headers, 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="' + file.filename + '"',
-      } });
+      const release = await store.lock();
+      try {
+        const bytes = await new GarminClient(store, undefined, env.GARMIN_PERSONAL_API_KEY)
+          .request('/download-service/files/activity/' + id, {}, true) as Uint8Array<ArrayBuffer>;
+        return new Response(bytes, { headers: {
+          ...headers, 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="activity-' + id + '.zip"',
+        } });
+      } finally { await release(); }
     }
     if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
     if (request.headers.get('origin') !== url.origin || request.headers.get('sec-fetch-site') === 'cross-site') return json({ error: 'Invalid origin.' }, 403);
@@ -199,7 +205,7 @@ export async function handle(request: Request, env: Runtime) {
       const result = await call(store, input.name, input.arguments, env.GARMIN_PERSONAL_API_KEY);
       if (input.name === 'garmin_download_activity_file' && result?.blob) {
         const { blob, ...meta } = result;
-        return json(meta);
+        return json({ ...meta, download_path: await store.exportLink(parse(input.name, input.arguments).activity_id) });
       }
       return json({ result });
     } finally { await release(); }
