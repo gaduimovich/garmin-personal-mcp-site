@@ -12,3 +12,5 @@ button{font:inherit;min-height:2.75rem;padding:.5rem .75rem;cursor:pointer}
 button:disabled{cursor:default}
 button:focus-visible,a:focus-visible{outline:2px solid Highlight;outline-offset:3px}
 .confirmation{border-inline-start:3px solid GrayText;margin-top:1rem;padding-inline-start:1rem}
+
+[hidden]{display:none!important}

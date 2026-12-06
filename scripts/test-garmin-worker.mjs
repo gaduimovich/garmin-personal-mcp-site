@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { runInNewContext } from 'node:vm';
 
 // Use the simulator and workerd binary paired with this project's Wrangler.
 const require = createRequire(import.meta.url);
@@ -57,6 +58,49 @@ try {
     assert.ok(html.includes(label), 'minimal owner page is missing ' + label);
   }
   assert.ok(!html.includes('Every tool, within reach.'), 'legacy dashboard must not render');
+  assert.match(home.headers.get('content-security-policy'), /script-src 'self'/);
+  const script = await worker.dispatchFetch(origin + '/garmin.js');
+  assert.match(script.headers.get('content-type'), /^text\/javascript/);
+  assert.match((await worker.dispatchFetch(origin + '/garmin.css')).headers.get('content-type'), /^text\/css/);
+  assert.equal((await worker.dispatchFetch(origin + '/unknown')).status, 404);
+  const controls = new Map();
+  const control = id => {
+    if (!controls.has(id)) controls.set(id, {
+      hidden: id === 'confirmation' || id === 'status-error',
+      callbacks: {}, addEventListener(type, fn) { this.callbacks[type] = fn; },
+      setAttribute() {}, focus() {},
+    });
+    return controls.get(id);
+  };
+  const operations = [];
+  runInNewContext(await script.text(), {
+    document: { getElementById: control },
+    fetch: async (url, options) => {
+      operations.push([url, options.method ?? 'GET']);
+      return Response.json(url.endsWith('/status')
+        ? { configured: true, tool_count: 35, automatic_cleanup: true } : { message: 'Fixture done.' });
+    },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(control('key-status').textContent, 'Configured');
+  assert.equal(control('tool-count').textContent, '35');
+  assert.equal(control('cleanup-status').textContent, 'On during use');
+  await control('confirm').callbacks.click();
+  assert.equal(operations.length, 1);
+  control('clear').callbacks.click();
+  assert.equal(control('confirmation').hidden, false);
+  control('cancel').callbacks.click();
+  assert.equal(control('confirmation').hidden, true);
+  assert.equal(operations.length, 1);
+  await control('verify').callbacks.click();
+  await control('cleanup').callbacks.click();
+  control('clear').callbacks.click();
+  await control('confirm').callbacks.click();
+  assert.deepEqual(operations, [
+    ['/api/garmin/status', 'GET'], ['/api/garmin/verify', 'POST'],
+    ['/api/garmin/cleanup-expired', 'POST'], ['/api/garmin/disconnect', 'POST'],
+  ]);
+  assert.equal(control('result').textContent, 'Fixture done.');
   assert.equal((await rpc('tools/list')).tools.length, 35);
   const statusUrl = origin + '/api/garmin/status';
   assert.equal((await worker.dispatchFetch(statusUrl)).status, 401);

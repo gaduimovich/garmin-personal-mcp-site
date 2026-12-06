@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Your private Garmin connection, hosted directly in ChatGPT Sites.">
+  <title>Garmin Personal Site</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/garmin.css">
+  <script src="/garmin.js" defer></script>
+</head>
+<body>
+  <main>
+    <p class="tag">Private · ChatGPT MCP</p>
+    <h1>Garmin connection</h1>
+    <p>Use the Garmin plugin in ChatGPT to request your data.</p>
+    <dl>
+      <div><dt>Managed key</dt><dd id="key-status">Checking…</dd></div>
+      <div><dt>MCP tools</dt><dd id="tool-count">—</dd></div>
+      <div><dt>Expired cache cleanup</dt><dd id="cleanup-status">—</dd></div>
+    </dl>
+    <p id="status-error" role="alert" hidden><span id="status-error-detail"></span> <a href="/signin-with-chatgpt?return_to=%2F" target="_top">Sign in</a></p>
+    <div id="actions" class="actions" aria-label="Connection controls">
+      <button id="verify" type="button" disabled>Verify connection</button>
+      <button id="cleanup" type="button" disabled>Delete expired cache</button>
+      <button id="clear" type="button" disabled aria-controls="confirmation" aria-expanded="false">Clear saved data</button>
+    </div>
+    <section id="confirmation" class="confirmation" aria-label="Confirm deletion" hidden>
+      <p>This clears encrypted cache and bearer tokens stored by this Site. It doesn’t change your managed Garmin key.</p>
+      <button id="confirm" type="button">Confirm clear</button>
+      <button id="cancel" type="button">Cancel</button>
+    </section>
+    <p id="result" role="status"></p>
+    <noscript>Enable JavaScript to use the connection controls. The Garmin MCP remains available in ChatGPT.</noscript>
+  </main>
+</body>
+</html>

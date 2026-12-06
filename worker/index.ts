@@ -1,30 +1,34 @@
-import handler from "vinext/server/fetch-handler";
-import { runWithConnectorBinding } from "../lib/connector-context";
-import type { ConnectorBinding } from "../lib/connector-contract.mjs";
+import { handle, type Runtime } from '../lib/garmin/http';
 
-const worker = {
-  fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
-    let binding = ctx.props?.CONNECTORS;
-    // Local preview emulates the same request-scoped capability. This branch and
-    // the auxiliary service binding are absent from production builds.
-    if (import.meta.env.DEV && !binding && env.CONNECTORS) {
-      const preview = env.CONNECTORS;
-      const expiresAt = Date.now() + 60_000;
-      binding = {
-        async getContext() {
-          if (Date.now() >= expiresAt) return { status: "request_context_expired" };
-          return preview.getContext?.() ?? { status: "binding_unavailable" };
-        },
-        async invoke(connectorId, actionName, args) {
-          if (Date.now() >= expiresAt) {
-            return { status: "request_context_expired", message: "This request has expired. Please try again." };
-          }
-          return preview.invoke(connectorId, actionName, args);
-        },
-      };
-    }
-    return runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx));
-  },
+declare const UI_HTML: string;
+declare const UI_CSS: string;
+declare const UI_SCRIPT: string;
+declare const UI_FAVICON: string;
+
+const ui = new Map([
+  ['/', [UI_HTML, 'text/html; charset=utf-8']],
+  ['/garmin.css', [UI_CSS, 'text/css; charset=utf-8']],
+  ['/garmin.js', [UI_SCRIPT, 'text/javascript; charset=utf-8']],
+  ['/favicon.svg', [UI_FAVICON, 'image/svg+xml']],
+]);
+const uiHeaders = {
+  'Cache-Control': 'private, no-store',
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'",
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
 };
 
-export default worker;
+export default {
+  fetch(request: Request, env: Runtime) {
+    const path = new URL(request.url).pathname;
+    if (path === '/mcp' || path.startsWith('/api/garmin/')) return handle(request, env);
+    const asset = ui.get(path);
+    if (!asset) return new Response('Not found', { status: 404, headers: uiHeaders });
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return new Response('Method not allowed', { status: 405, headers: { ...uiHeaders, Allow: 'GET, HEAD' } });
+    }
+    return new Response(request.method === 'HEAD' ? null : asset[0], {
+      headers: { ...uiHeaders, 'Content-Type': asset[1] },
+    });
+  },
+};
