@@ -77,6 +77,27 @@ export class Vault implements Storage {
     return this.open(result.results.map(row => row.payload).join(''), id);
   }
 
+  // The file itself is never stored. The link carries only an encrypted, short-lived
+  // activity ID, bound to this owner and Garmin credential.
+  async exportLink(id: string | number) {
+    const activityId = String(id);
+    if (!/^[1-9]\d{0,24}$/.test(activityId)) throw new Error('Invalid activity ID.');
+    const scope = await this.id('file:stateless-export-v1');
+    const token = await this.seal({ activityId, expires: Date.now() + 900000 }, scope);
+    return '/api/garmin/files/' + Buffer.from(token).toString('base64url');
+  }
+
+  async exportActivityId(token: string): Promise<string | null> {
+    if (!/^[A-Za-z0-9_-]{32,384}$/.test(token)) return null;
+    try {
+      const encoded = Buffer.from(token, 'base64url');
+      if (encoded.toString('base64url') !== token) return null;
+      const value = await this.open(encoded.toString('utf8'), await this.id('file:stateless-export-v1'));
+      return typeof value?.activityId === 'string' && /^[1-9]\d{0,24}$/.test(value.activityId) &&
+        Number.isSafeInteger(value.expires) && value.expires > Date.now() ? value.activityId : null;
+    } catch { return null; }
+  }
+
   async get(key: string) { return (await this.read(await this.id(key)))?.value ?? null; }
 
   async put(key: string, value: unknown, expiresAt?: number) {

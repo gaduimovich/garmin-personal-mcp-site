@@ -73,7 +73,7 @@ openssl rand -base64 32
 - `garmin_compare_periods`
 - `garmin_recent_overview`
 
-The upstream names `garmin_get_sleep` and `garmin_get_activity` are supported by the corresponding deployment-specific tools, with compatible `day`, `include_raw`, and `include_samples` arguments. Tools do not write to Garmin; `garmin_sync` only warms the encrypted cache. Menstrual-cycle information is fetched only when its corresponding tool is explicitly called. Date ranges are bounded to one year and chunked to fit endpoint limits. Activity-file downloads are limited to 4 MiB and expire after 15 minutes.
+The upstream names `garmin_get_sleep` and `garmin_get_activity` are supported by the corresponding deployment-specific tools, with compatible `day`, `include_raw`, and `include_samples` arguments. Tools do not write to Garmin; `garmin_sync` only warms the encrypted cache. Menstrual-cycle information is fetched only when its corresponding tool is explicitly called. Date ranges are bounded to one year and chunked to fit endpoint limits. Activity-file downloads are limited to 4 MiB and are never cached by the Site. Owner-bound download links expire after 15 minutes and fetch a fresh copy from Garmin when opened.
 
 ## Encryption and access
 

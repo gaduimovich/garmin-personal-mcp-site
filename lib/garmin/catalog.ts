@@ -8,7 +8,7 @@ const defs:[string,string,Props,string[]?][]=[
  ['garmin_search_activities','Search recorded activities, newest first. Use start for pagination.',{start:{type:'integer',minimum:0,maximum:100000,default:0},limit:{type:'integer',minimum:1,maximum:100,default:20},start_date:date,end_date:date,activity_type:{type:'string'},activity_sub_type:{type:'string'}}],
  ['garmin_get_activity','Read details for one recorded activity. Samples are omitted unless explicitly requested.',{activity_id,include_samples:{type:'boolean',default:false}},['activity_id']],
  ['garmin_get_activity_workouts','Read the structured workouts followed during an activity.',{activity_id},['activity_id']],
- ['garmin_download_activity_file','Download the original activity ZIP. Set raw=true to opt in. Returns an embedded base64 MCP resource and a private Site download link; maximum 4 MiB.',{activity_id},['activity_id']],
+ ['garmin_download_activity_file','Download the original activity ZIP. Set raw=true to opt in. Returns an embedded base64 MCP resource and a 15-minute private download link that fetches a fresh copy; no export cache. Maximum 4 MiB.',{activity_id},['activity_id']],
  ['garmin_get_daily_summary','Read a single daily health summary.',{date}],
  ['garmin_get_daily_summaries','Read daily summaries for a date range.',range],
  ['garmin_get_steps','Read daily step totals, goals, and distances.',range],

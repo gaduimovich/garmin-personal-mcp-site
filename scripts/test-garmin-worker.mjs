@@ -75,21 +75,25 @@ try {
   assert.equal((await repeat.json()).result.items[0].steps, 4321);
   assert.equal(requests, 2);
 
+  const countRecords = async () => (await db.prepare('SELECT count(*) AS n FROM encrypted_records').first()).n;
+  const beforeExport = await countRecords();
   const file = await rpc('tools/call', { name: 'garmin_download_activity_file', arguments: { activity_id: '55', raw: true } });
   assert.equal(file.isError, false, file.content[0].text);
   const resource = file.content[1].resource;
   assert.equal((await worker.dispatchFetch(resource.uri, { headers: viewer })).status, 403);
-  const download = await worker.dispatchFetch(resource.uri, { headers: owner });
+  assert.equal((await worker.dispatchFetch(resource.uri, { headers: { ...owner, 'oai-authenticated-user-id': 'another' } })).status, 404);
+  const download = await worker.dispatchFetch(resource.uri, { headers: { ...owner, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' } });
   assert.equal(download.status, 200);
   assert.equal(download.headers.get('cache-control'), 'private, no-store');
   const buffer = Buffer.from(await download.arrayBuffer());
   assert.equal(buffer.length, fileBytes);
   assert.ok(buffer.every(byte => byte === 42));
   assert.deepEqual(Buffer.from(resource.blob, 'base64'), buffer);
-  const parts = await db.prepare('SELECT count(*) AS n, max(length(payload)) AS largest FROM encrypted_record_parts').first();
-  assert.ok(parts.n > 0 && parts.largest <= 1048576);
+  assert.equal(requests, 4, 'an HTTP download refetches from Garmin');
+  assert.equal(await countRecords(), beforeExport, 'exports never create persisted records');
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM encrypted_record_parts').first()).n, 0);
 
-  // Mark only the synthetic bearer and compact response expired, keeping the file for Clear.
+  // Mark the synthetic bearer and compact response expired.
   await db.prepare('UPDATE encrypted_records SET expires_at=0 WHERE id NOT IN (SELECT id FROM encrypted_record_parts)').run();
   const cleanup = await post('/api/garmin/cleanup-expired', {});
   assert.equal(cleanup.status, 200);
@@ -97,10 +101,9 @@ try {
   const cleared = await post('/api/garmin/disconnect', {});
   assert.equal(cleared.status, 200);
   assert.equal((await cleared.json()).verified_empty, true);
-  assert.equal((await worker.dispatchFetch(resource.uri, { headers: owner })).status, 404);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM encrypted_record_parts').first()).n, 0);
-  assert.equal(requests, 3);
-  console.log('Built Worker passed owner access, private summaries, cache reuse, 4 MiB MCP and HTTP downloads, and cascading clear in local D1.');
+  assert.equal(requests, 4);
+  console.log('Built Worker passed owner access, private summaries, cache reuse, 4 MiB uncached MCP and HTTP downloads, and cache clear in local D1.');
 } finally {
   await worker.dispose();
 }
