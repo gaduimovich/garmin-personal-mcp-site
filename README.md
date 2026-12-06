@@ -2,13 +2,13 @@
 
 An unofficial, personal Garmin Connect MCP server hosted entirely by ChatGPT Sites. It calls Garmin's Personal API directly from the Site's server; there is no local relay, public credential form, or shared Garmin database. Live credential compatibility has not been verified.
 
-This project implements the 26 read-only tools listed below. Responses are bounded summaries by default, and personal identifiers are omitted. Set `raw: true` on an individual call to opt into the complete response. Activity-file downloads also require `raw: true`.
+This project implements 35 MCP tools: the 26 endpoint-specific names supplied for the deployment, plus nine operations matching the linked upstream's composite tool names. Responses are bounded summaries by default, and personal identifiers are omitted. Set `raw: true` on an individual call to opt into the complete response. Activity-file downloads also require `raw: true`.
 
 ## Use the test Site
 
 Open [Garmin Direct MCP Test](https://garmin-direct-mcp-test-dec5.gaduimovich.chatgpt.site) and sign in with the Site owner's ChatGPT account. The Site is private and configured for one owner. Its Connection page explains the managed-secret setup; it never accepts or displays the Garmin key.
 
-To connect the MCP tools, open the Site's ChatGPT plugin under **Plugins → Personal → Created by you** and install or connect it. In a new chat, verify the 26 tools are available. If the Site's test page or plugin asks you to sign in, use the same owner account.
+To connect the MCP tools, open the Site's ChatGPT plugin under **Plugins → Personal → Created by you** and install or connect it. In a new chat, verify all 35 tools are available. If the Site's test page or plugin asks you to sign in, use the same owner account.
 
 The Git repository contains no Garmin credential. Each Site owner adds the credential under that Site's managed production secrets as `GARMIN_PERSONAL_API_KEY`. Never paste it into chat, a source file, or a tool argument. “Configured” only means the secret exists; it does not prove Garmin accepts it. A successful mock suite does not verify live authentication.
 
@@ -32,7 +32,7 @@ openssl rand -base64 32
 
 `VAULT_KEY` is the encryption key for persisted tokens and cached Garmin responses. It is never sent to the browser or an MCP client. Losing or rotating it makes existing encrypted rows unreadable; clear the Site's encrypted records before starting with a replacement. The Garmin key is held only in the managed runtime secret and is exchanged server-side for a bearer token; it is not written to the database.
 
-## Tools
+## 26 deployment-specific tools
 
 - `garmin_get_user_settings`
 - `garmin_search_activities`
@@ -61,7 +61,19 @@ openssl rand -base64 32
 - `garmin_get_menstrual_cycle_summary`
 - `garmin_get_menstrual_cycle_day`
 
-All tools are read-only. Menstrual-cycle information is fetched only when its corresponding tool is explicitly called. Date ranges are bounded to one year and chunked to fit endpoint limits. Activity-file downloads are limited to 4 MiB and expire after 15 minutes.
+## 9 upstream-compatible operations
+
+- `garmin_connection_status`
+- `garmin_sync`
+- `garmin_get_day`
+- `garmin_list_activities`
+- `garmin_get_training_status`
+- `garmin_get_body_metrics`
+- `garmin_get_trends`
+- `garmin_compare_periods`
+- `garmin_recent_overview`
+
+The upstream names `garmin_get_sleep` and `garmin_get_activity` are supported by the corresponding deployment-specific tools, with compatible `day`, `include_raw`, and `include_samples` arguments. Tools do not write to Garmin; `garmin_sync` only warms the encrypted cache. Menstrual-cycle information is fetched only when its corresponding tool is explicitly called. Date ranges are bounded to one year and chunked to fit endpoint limits. Activity-file downloads are limited to 4 MiB and expire after 15 minutes.
 
 ## Encryption and access
 
@@ -79,7 +91,7 @@ npx tsc --noEmit
 node scripts/test-garmin.mjs
 ```
 
-The mock suite exercises all 26 tools. Integration checks cover SQLite ciphertext, owner scoping, access failures, MCP discovery and an authenticated synthetic HTTP `tools/call`, managed-key verification without payload return, credential exchange formatting, redirects, safe errors, response summaries, and download opt-in. A passing mock suite does not prove that a live Garmin credential works.
+The mock suite exercises all 35 tools, including all 26 supplied deployment names and all nine upstream-compatible operations. Integration checks cover SQLite ciphertext, owner scoping, access failures, MCP discovery and an authenticated synthetic HTTP `tools/call`, managed-key verification without payload return, credential exchange formatting, redirects, safe errors, response summaries, and download opt-in. A passing mock suite does not prove that a live Garmin credential works.
 
 ## Garmin compatibility
 
