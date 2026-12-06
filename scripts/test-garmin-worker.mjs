@@ -51,6 +51,9 @@ try {
     const migration = readFileSync(path.join('drizzle', file), 'utf8');
     for (const sql of migration.split('--> statement-breakpoint')) await db.prepare(sql.trim()).run();
   }
+  const prePin = await worker.dispatchFetch(origin + '/api/garmin/status', { headers: owner });
+  assert.deepEqual(await prePin.json(), {owner_pin_required:true});
+  assert.equal((await post('/api/garmin/pin-owner', {})).status, 200);
   const home = await worker.dispatchFetch(origin + '/', { headers: owner });
   assert.equal(home.status, 200);
   const html = await home.text();
@@ -104,7 +107,7 @@ try {
   assert.equal((await rpc('tools/list')).tools.length, 35);
   const statusUrl = origin + '/api/garmin/status';
   assert.equal((await worker.dispatchFetch(statusUrl)).status, 401);
-  assert.equal((await worker.dispatchFetch(statusUrl, { headers: viewer })).status, 403);
+  assert.equal((await worker.dispatchFetch(statusUrl, { headers: { ...viewer, 'oai-authenticated-user-id': 'other-id' } })).status, 403);
   const status = await worker.dispatchFetch(statusUrl, { headers: owner });
   assert.equal(status.status, 200);
   assert.equal((await status.json()).automatic_cleanup, true);
@@ -124,8 +127,8 @@ try {
   const file = await rpc('tools/call', { name: 'garmin_download_activity_file', arguments: { activity_id: '55', raw: true } });
   assert.equal(file.isError, false, file.content[0].text);
   const resource = file.content[1].resource;
-  assert.equal((await worker.dispatchFetch(resource.uri, { headers: viewer })).status, 403);
-  assert.equal((await worker.dispatchFetch(resource.uri, { headers: { ...owner, 'oai-authenticated-user-id': 'another' } })).status, 404);
+  assert.equal((await worker.dispatchFetch(resource.uri, { headers: { ...viewer, 'oai-authenticated-user-id': 'other-id' } })).status, 403);
+  assert.equal((await worker.dispatchFetch(resource.uri, { headers: { ...owner, 'oai-authenticated-user-id': 'another' } })).status, 403);
   const download = await worker.dispatchFetch(resource.uri, { headers: { ...owner, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' } });
   assert.equal(download.status, 200);
   assert.equal(download.headers.get('cache-control'), 'private, no-store');
@@ -147,6 +150,7 @@ try {
   assert.equal((await cleared.json()).verified_empty, true);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM encrypted_record_parts').first()).n, 0);
   assert.equal(requests, 4);
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM garmin_owner_pin').first()).n, 1);
   console.log('Built Worker passed owner access, private summaries, cache reuse, 4 MiB uncached MCP and HTTP downloads, and cache clear in local D1.');
 } finally {
   await worker.dispose();

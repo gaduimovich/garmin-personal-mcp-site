@@ -42,11 +42,35 @@ byId('cancel').addEventListener('click', () => showConfirmation(false));
 confirmation.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') showConfirmation(false);
 });
+const pin = byId('pin-owner');
+pin.addEventListener('click', async () => {
+  if (pin.disabled) return;
+  pin.disabled = true;
+  result.textContent = 'Working…';
+  try {
+    const response = await fetch('/api/garmin/pin-owner', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', cache: 'no-store',
+    });
+    const data = await response.json();
+    result.textContent = response.ok ? data.message : data.error;
+    if (response.ok || response.status === 409) await loadStatus();
+  } catch {
+    result.textContent = 'Could not pin your account. Try again.';
+  } finally {
+    pin.disabled = false;
+  }
+});
 async function loadStatus() {
   try {
     const response = await fetch('/api/garmin/status', { cache: 'no-store' });
     const status = await response.json();
     if (!response.ok || status?.error) throw new Error(typeof status?.error === 'string' ? status.error : 'Could not load connection status.');
+    byId('owner-pin-setup').hidden = status.owner_pin_required !== true;
+    byId('actions').hidden = status.owner_pin_required === true;
+    if (status.owner_pin_required === true) {
+      byId('key-status').textContent = 'Owner setup required';
+      return;
+    }
     ready = true;
     configured = status.configured === true;
     byId('key-status').textContent = configured ? 'Configured' : 'Not configured';

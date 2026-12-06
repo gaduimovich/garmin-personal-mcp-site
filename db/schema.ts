@@ -1,4 +1,5 @@
-import { sqliteTable, text, integer, index, primaryKey } from 'drizzle-orm/sqlite-core';
+import { sql } from 'drizzle-orm';
+import { sqliteTable, text, integer, index, primaryKey, check } from 'drizzle-orm/sqlite-core';
 
 export const records = sqliteTable('encrypted_records', {
   id: text('id').primaryKey(),
@@ -16,3 +17,9 @@ export const recordParts = sqliteTable('encrypted_record_parts', {
 export const leases = sqliteTable('leases', {
   owner: text('owner').primaryKey(), nonce: text('nonce').notNull(), until: integer('until').notNull(),
 });
+
+
+export const ownerPin = sqliteTable('garmin_owner_pin', {
+  slot: integer('slot').primaryKey().notNull(),
+  userId: text('user_id').notNull(),
+}, table => [check('owner_pin_singleton', sql`${table.slot} = 1`)]);

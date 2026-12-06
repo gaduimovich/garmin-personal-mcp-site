@@ -22,6 +22,13 @@
       "when": 1796535600000,
       "tag": "0002_expire_on_lease",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796566923804,
+      "tag": "0003_owner_user_id",
+      "breakpoints": true
     }
   ]
 }
