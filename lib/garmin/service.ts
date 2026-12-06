@@ -145,7 +145,7 @@ export class Service {
  }
  default:throw new SafeError('Unknown tool.');
  }
- if(a.fields?.length)return select(data,a.fields);
- return a.raw||a.include_raw?data:summarize(data);
+ const selected=a.fields?.length?select(data,a.fields):data;
+ return a.raw||a.include_raw?selected:summarize(selected);
  }
 }
