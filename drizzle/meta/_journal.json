@@ -8,6 +8,13 @@
       "when": 1796490569517,
       "tag": "0000_noisy_glorian",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796516664732,
+      "tag": "0001_encrypted_record_retention",
+      "breakpoints": true
     }
   ]
 }

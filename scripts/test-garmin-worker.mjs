@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
+// Use the simulator and workerd binary paired with this project's Wrangler.
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve('wrangler'))('miniflare');
+const root = path.resolve('dist/server');
+const config = JSON.parse(readFileSync(path.join(root, 'wrangler.json'), 'utf8'));
+const files = readdirSync(root, { recursive: true }).filter(file => file.endsWith('.js') && file !== config.main);
+const modules = [config.main, ...files].map(file => ({
+  type: 'ESModule', path: path.join(root, file), contents: readFileSync(path.join(root, file)),
+}));
+
+const origin = 'https://garmin.invalid';
+const owner = { 'oai-authenticated-user-id': 'fixture', 'oai-authenticated-user-email': 'owner@example.invalid' };
+const viewer = { ...owner, 'oai-authenticated-user-email': 'viewer@example.invalid' };
+const fileBytes = 4 * 1024 * 1024;
+let requests = 0;
+const worker = new Miniflare(convertV4MiniflareOptions({
+  modulesRoot: root, modules, host: '127.0.0.1', port: 0,
+  compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags, d1Databases: ['DB'],
+  bindings: { GARMIN_OWNER_EMAIL: 'owner@example.invalid', GARMIN_PERSONAL_API_KEY: 'synthetic', VAULT_KEY: btoa('v'.repeat(32)) },
+  outboundService(request) {
+    const url = new URL(request.url);
+    assert.equal(url.origin, 'https://personal.connectapi.garmin.com');
+    requests++;
+    if (url.pathname.endsWith('/personal-api-key/token')) {
+      return new Response('fake.' + btoa(JSON.stringify({ exp: Date.now() / 1000 + 86400 })) + '.sig');
+    }
+    if (url.pathname === '/download-service/files/activity/55') return new Response(new Uint8Array(fileBytes).fill(42));
+    assert.equal(url.pathname, '/usersummary-service/v2/dailysummaries');
+    return Response.json([{ steps: 4321, privateText: 'fixture-sensitive' }]);
+  },
+}));
+
+const post = (pathname, payload) => worker.dispatchFetch(origin + pathname, {
+  method: 'POST', headers: { 'Content-Type': 'application/json', origin, ...owner }, body: JSON.stringify(payload),
+});
+async function rpc(method, params) {
+  const response = await post('/mcp', { jsonrpc: '2.0', id: 1, method, params });
+  assert.equal(response.status, 200);
+  return (await response.json()).result;
+}
+
+try {
+  const db = await worker.getD1Database('DB');
+  for (const file of readdirSync('drizzle').filter(file => file.endsWith('.sql')).sort()) {
+    const migration = readFileSync(path.join('drizzle', file), 'utf8');
+    for (const sql of migration.split('--> statement-breakpoint')) await db.prepare(sql.trim()).run();
+  }
+  assert.equal((await rpc('tools/list')).tools.length, 26);
+  const statusUrl = origin + '/api/garmin/status';
+  assert.equal((await worker.dispatchFetch(statusUrl)).status, 401);
+  assert.equal((await worker.dispatchFetch(statusUrl, { headers: viewer })).status, 403);
+  assert.equal((await worker.dispatchFetch(statusUrl, { headers: owner })).status, 200);
+  assert.equal(requests, 0);
+
+  const query = { name: 'garmin_get_daily_summary', arguments: {} };
+  const summary = await rpc('tools/call', query);
+  assert.equal(summary.isError, false, summary.content[0].text);
+  assert.ok(!JSON.stringify(summary).includes('fixture-sensitive'));
+  assert.equal(JSON.parse(summary.content[0].text).items[0].steps, 4321);
+  const repeat = await post('/api/garmin/call', query);
+  assert.equal((await repeat.json()).result.items[0].steps, 4321);
+  assert.equal(requests, 2);
+
+  const file = await rpc('tools/call', { name: 'garmin_download_activity_file', arguments: { activity_id: '55', raw: true } });
+  assert.equal(file.isError, false, file.content[0].text);
+  const resource = file.content[1].resource;
+  assert.equal((await worker.dispatchFetch(resource.uri, { headers: viewer })).status, 403);
+  const download = await worker.dispatchFetch(resource.uri, { headers: owner });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('cache-control'), 'private, no-store');
+  const buffer = Buffer.from(await download.arrayBuffer());
+  assert.equal(buffer.length, fileBytes);
+  assert.ok(buffer.every(byte => byte === 42));
+  assert.deepEqual(Buffer.from(resource.blob, 'base64'), buffer);
+  const parts = await db.prepare('SELECT count(*) AS n, max(length(payload)) AS largest FROM encrypted_record_parts').first();
+  assert.ok(parts.n > 0 && parts.largest <= 1048576);
+
+  assert.equal((await post('/api/garmin/disconnect', {})).status, 200);
+  assert.equal((await worker.dispatchFetch(resource.uri, { headers: owner })).status, 404);
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM encrypted_record_parts').first()).n, 0);
+  assert.equal(requests, 3);
+  console.log('Built Worker passed owner access, private summaries, cache reuse, 4 MiB MCP and HTTP downloads, and cascading clear in local D1.');
+} finally {
+  await worker.dispose();
+}

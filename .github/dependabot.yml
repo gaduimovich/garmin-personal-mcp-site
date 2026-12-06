@@ -1,0 +1,28 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      react-framework:
+        patterns:
+          - react
+          - react-dom
+          - react-server-dom-webpack
+          - next
+          - eslint-config-next
+      worker-toolchain:
+        patterns:
+          - '@cloudflare/*'
+          - wrangler
+          - vite
+          - vinext
+          - '@vitejs/*'
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
