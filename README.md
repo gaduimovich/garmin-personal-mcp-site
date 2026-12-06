@@ -12,6 +12,8 @@ To connect the MCP tools, open the Site's ChatGPT plugin under **Plugins → Per
 
 The Git repository contains no Garmin credential. Each Site owner adds the key under that Site's managed production secrets as `GARMIN_PERSONAL_API_KEY`. Never paste it into chat, a source file, or a tool argument. A successful mock suite does not verify live authentication.
 
+On the signed-in Site's Connection page, **Verify Garmin connection** sends the managed key from the server to Garmin and displays only a success or failure message. **Clear saved data** deletes encrypted bearer tokens and cached data; it does not remove the managed key. Remove the key separately from the Site's production secret settings when you want to revoke the connection.
+
 ## Create your own personal Site
 
 1. Fork or clone this repository and create a new **private** ChatGPT Site with Sites hosting enabled.
