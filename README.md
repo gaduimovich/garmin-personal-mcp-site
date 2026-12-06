@@ -79,7 +79,7 @@ The upstream names `garmin_get_sleep` and `garmin_get_activity` are supported by
 
 - Sites authenticates requests before dispatch and supplies the verified identity headers. Private routes require both a Site-scoped user ID and the configured owner email. A missing owner setting closes access to data. Use this Worker behind Sites authentication and keep the Site owner-private.
 - D1 stores AES-256-GCM ciphertext with a fresh random 96-bit nonce and authenticated record ID. The owner index and record IDs are keyed hashes. Record lengths, part counts and expiration times are visible to the database. Bearers, caches and files are scoped to the user and Garmin credential. Rotating the credential starts a fresh cache and invalidates previous download links.
-- The five-minute compact cache admits reviewed fields from daily summaries, daily steps and activity lists. It keeps enough rows for trend calculations. Raw JSON reads, profile and detailed activity reads, sleep, reproductive health, nutrition, weight and other sensitive detail responses stay in request memory. Explicit ZIP downloads use separate encrypted storage for fifteen minutes. Generic positional numbers and profile containers are omitted from compact data; exact dates, activity IDs and reviewed measurements remain personal.
+- The five-minute compact cache admits reviewed fields from daily summaries, daily steps and activity lists. It keeps enough rows for trend calculations. Raw JSON reads, profile and detailed activity reads, sleep, reproductive health, nutrition, weight and other sensitive detail responses stay in request memory. Explicit ZIP downloads are not stored by the Site; private links expire after fifteen minutes and fetch a fresh copy. Generic positional numbers and profile containers are omitted from compact data; exact dates, activity IDs and reviewed measurements remain personal.
 - Existing v17 full-response cache entries are ignored by the new cache namespace. The database sweeps up to 32 expired owner records whenever a Garmin request acquires a new storage lease. It does not run while idle; there is no timer or external caller. On the Garmin connection page, **Delete expired cache** runs the same bounded deletion even while Garmin is idle. This owner-authenticated, same-origin JSON POST to `/api/garmin/cleanup-expired` returns `deleted_records` and `limit`. Repeat if a batch is full. Cleanup cascades to file parts and preserves rows with no expiry. There is no background schedule.
 - **Clear saved data** also deletes unexpired and legacy rows for the signed-in owner. Previously delivered chat results, downloaded files and provider backups have separate retention.
 - Upstream requests use a fixed Garmin HTTPS origin, explicit redirect rejection, timeouts, byte limits and disabled fetch caching. Tool discovery reads only public schema metadata. Errors exclude Garmin response bodies.
@@ -92,7 +92,7 @@ The upstream names `garmin_get_sleep` and `garmin_get_activity` are supported by
 
 ## Local and recurring checks
 
-The tests inject synthetic Garmin responses. The built Worker runs against local D1 on loopback.
+The status page is plain HTML, CSS, and JavaScript, served by the same Worker as the MCP API. No React or UI framework is required. The tests inject synthetic Garmin responses. The built Worker runs against local D1 on loopback.
 
 ```sh
 npm ci --include=dev --include=optional --ignore-scripts
@@ -103,7 +103,7 @@ npm run build
 npm run test:worker
 ```
 
-The lockfile audit queries the npm advisory registry. The regression suite covers all 35 tools, owner authorization, encryption, expiry, raw opt-in, redirect rejection and cache behavior. The Worker test verifies a 4 MiB activity file through both MCP and HTTP and checks that clearing storage removes its parts.
+The lockfile audit queries the npm advisory registry. The regression suite covers all 35 tools, owner authorization, encryption, expiry, raw opt-in, redirect rejection and cache behavior. The Worker test verifies a 4 MiB activity file through both MCP and HTTP and checks that neither download path persists the file.
 
 The repository includes a GitHub Actions workflow for pull requests, pushes to `main`, manual runs and a daily 08:23 UTC check. It uses a read-only repository token and synthetic inputs. Dependabot is configured to check npm dependencies and GitHub Actions every Monday. GitHub runs schedules and reads Dependabot configuration from the default branch. Repository-level Dependabot alerts and automated security fixes are separate GitHub settings.
 
