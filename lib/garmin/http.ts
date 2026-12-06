@@ -26,8 +26,8 @@ export async function handle(request:Request,env:Runtime){const u=new URL(reques
  const input=await body(request);let release:(()=>Promise<void>)|undefined;
  try{release=await store.lock();
  if(action==='configure'){return json({error:'Credential entry is disabled; configure the managed Garmin secret.'},403)}
-  if(action==='disconnect'){await store.clear();return json({configured:false,message:'Credentials, tokens and cached health data deleted from this Site.'})}
- if(action==='verify'){await new GarminClient(store,fetch,env.GARMIN_PERSONAL_API_KEY).request('/userprofile-service/userprofile/settings');return json({verified:true,message:'Garmin accepted the saved credential.'})}
+ if(action==='disconnect'){await store.clear();return json({configured:!!env.GARMIN_PERSONAL_API_KEY,message:'Encrypted bearer tokens and cached Garmin data were deleted. The managed Garmin key remains configured in Site settings.'})}
+ if(action==='verify'){await new GarminClient(store,fetch,env.GARMIN_PERSONAL_API_KEY).request('/userprofile-service/userprofile/settings');return json({verified:true,message:'Garmin accepted the managed credential.'})}
  if(action==='mock-tests')return json(await runMocks());
  if(action==='call'){const result=await new Service(store,new GarminClient(store,fetch,env.GARMIN_PERSONAL_API_KEY),today((await store.get('settings'))?.timeZone??'UTC')).call(input.name,input.arguments);if(result?.blob){const {blob,...meta}=result;return json(meta)}return json({result})}
  return json({error:'Unknown endpoint.'},404);
