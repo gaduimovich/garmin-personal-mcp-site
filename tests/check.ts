@@ -126,7 +126,9 @@ await test('Expired parts, replacement, rotation and clear preserve owner isolat
   await b.put('cache:private', 'keep', future);
   await a.put('file:old', huge, Date.now() - 1);
   assert.equal(await a.get('file:old'), null);
-  await new Vault(api, secret, 'a', 'first').put('bearer', 'synthetic', future);
+  const snapshot = new Vault(api, secret, 'a', 'first');
+  const unlock = await snapshot.lock();
+  try { await snapshot.put('bearer', 'synthetic', future); } finally { await unlock(); }
   assert.equal(db.prepare('SELECT count(*) AS n FROM encrypted_record_parts').get()?.n, 0);
   await a.clear();
   assert.equal(await b.get('cache:private'), 'keep');
@@ -409,7 +411,7 @@ await test('Owner maintenance deletes at most 32 expired parents while idle and 
   const { api, db } = database();
   const own = new Vault(api, secret, 'owner-A', 'test'), other = new Vault(api, secret, 'owner-B', 'test');
   const expiry = Date.now() + 60000;
-  // Seed future rows first so the existing opportunistic sweep does not remove the fixture.
+  // Seed future rows and expire them before the maintenance request.
   await own.put('file:large', 'fixture-'.repeat(140000), expiry);
   for (let i=0; i<35; i++) await own.put('cache:old'+i, {steps:i}, expiry);
   await other.put('cache:other', {steps:9}, expiry);
@@ -431,5 +433,34 @@ await test('Owner maintenance deletes at most 32 expired parents while idle and 
   assert.equal(db.prepare('SELECT count(*) AS n FROM encrypted_records WHERE expires_at=0').get()?.n, 1);
   assert.deepEqual(await own.get('cache:fresh'), {steps:1});
   assert.deepEqual(await own.get('settings'), {timeZone:'UTC'});
+});
+await test('Lease acquisition removes one bounded owner batch without another cache write', async () => {
+  const {api,db}=database();
+  const a=new Vault(api,secret,'cleanup-owner','fixture'),b=new Vault(api,secret,'other-owner','fixture');
+  const future=Date.now()+60000;
+  await a.put('file:expired','fixture-'.repeat(140000),future);
+  for(let i=0;i<35;i++) await a.put('cache:old'+i,i,future);
+  await b.put('cache:other','other',future);
+  await a.put('cache:current','current',future+60000);
+  await a.put('settings',{timeZone:'UTC'});
+  db.prepare('UPDATE encrypted_records SET expires_at=0 WHERE expires_at=?').run(future);
+  // Make the file the oldest eligible record, independently of row ordering.
+  db.exec('UPDATE encrypted_records SET expires_at=-1 WHERE id IN (SELECT id FROM encrypted_record_parts)');
+  const expired=()=>Number(db.prepare('SELECT count(*) AS n FROM encrypted_records WHERE expires_at<=0').get()?.n);
+  assert.equal(expired(),37);
+  const unlock=await a.lock();
+  assert.equal(expired(),5);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM encrypted_record_parts').get()?.n,0);
+  await assert.rejects(new Vault(api,secret,'cleanup-owner','fixture').lock(),/Another request/);
+  assert.equal(expired(),5,'failed lease does not trigger cleanup');
+  db.exec('UPDATE leases SET until=0');
+  assert.equal(expired(),5,'an unrelated lease update does not trigger cleanup');
+  const replacement=new Vault(api,secret,'cleanup-owner','fixture');
+  const unlockReplacement=await replacement.lock();
+  assert.equal(expired(),1,'takeover clears remaining expired records only for its owner');
+  assert.equal(await replacement.get('cache:current'),'current');
+  assert.deepEqual(await replacement.get('settings'),{timeZone:'UTC'});
+  await unlock(); await unlockReplacement();
+  assert.equal(expired(),1);
 });
 console.log(JSON.stringify({passed:true,checks:tests.length,toolMocks:35,tests},null,2));

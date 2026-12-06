@@ -61,7 +61,9 @@ try {
   const statusUrl = origin + '/api/garmin/status';
   assert.equal((await worker.dispatchFetch(statusUrl)).status, 401);
   assert.equal((await worker.dispatchFetch(statusUrl, { headers: viewer })).status, 403);
-  assert.equal((await worker.dispatchFetch(statusUrl, { headers: owner })).status, 200);
+  const status = await worker.dispatchFetch(statusUrl, { headers: owner });
+  assert.equal(status.status, 200);
+  assert.equal((await status.json()).automatic_cleanup, true);
   assert.equal(requests, 0);
 
   const query = { name: 'garmin_get_daily_summary', arguments: {} };

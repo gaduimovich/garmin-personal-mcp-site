@@ -15,6 +15,13 @@
       "when": 1796516664732,
       "tag": "0001_encrypted_record_retention",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796535600000,
+      "tag": "0002_expire_on_lease",
+      "breakpoints": true
     }
   ]
 }

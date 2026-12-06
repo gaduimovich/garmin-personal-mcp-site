@@ -14,13 +14,36 @@ export interface Runtime {
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers });
 
-const readySchemas = new WeakMap<D1Database, Promise<void>>();
+const readySchemas = new WeakMap<D1Database, Promise<boolean>>();
+// Only used for the blank local/template database path; hosted databases
+// install these same triggers via the append-only migration.
+const leaseCleanupTriggers = [
+  `CREATE TRIGGER IF NOT EXISTS garmin_expiry_after_lease_insert AFTER INSERT ON leases
+BEGIN
+  DELETE FROM encrypted_records WHERE id IN (
+    SELECT id FROM encrypted_records
+    WHERE owner=NEW.owner AND expires_at<=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)
+    ORDER BY expires_at LIMIT ${EXPIRY_BATCH}
+  );
+END;`,
+  `CREATE TRIGGER IF NOT EXISTS garmin_expiry_after_lease_takeover AFTER UPDATE OF nonce ON leases WHEN OLD.nonce<>NEW.nonce
+BEGIN
+  DELETE FROM encrypted_records WHERE id IN (
+    SELECT id FROM encrypted_records
+    WHERE owner=NEW.owner AND expires_at<=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)
+    ORDER BY expires_at LIMIT ${EXPIRY_BATCH}
+  );
+END;`,
+];
 
 async function prepareStorage(db: D1Database) {
   const schema = await db.prepare(`SELECT
     (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('leases','encrypted_records','encrypted_record_parts')) AS tables,
-    (SELECT count(*) FROM pragma_table_info('encrypted_records') WHERE name='expires_at') AS expiry`).first<{ tables: number; expiry: number }>();
-  if (schema?.tables === 3 && schema.expiry === 1) return;
+    (SELECT count(*) FROM pragma_table_info('encrypted_records') WHERE name='expires_at') AS expiry,
+    (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='leases' AND
+      name IN ('garmin_expiry_after_lease_insert','garmin_expiry_after_lease_takeover')) AS expiry_triggers
+    `).first<{ tables: number; expiry: number; expiry_triggers: number }>();
+  if (schema?.tables === 3 && schema.expiry === 1) return schema.expiry_triggers === 2;
   if (!schema || schema.tables !== 0) throw new SafeError('Apply the pending Garmin storage migration before using this Site.');
   // Preserve v16 first-use setup only for a new database. Existing records are migrated explicitly.
   await db.batch([
@@ -28,7 +51,9 @@ async function prepareStorage(db: D1Database) {
     db.prepare('CREATE TABLE IF NOT EXISTS encrypted_records (id text PRIMARY KEY NOT NULL, owner text NOT NULL, payload text NOT NULL, expires_at integer)'),
     db.prepare('CREATE TABLE IF NOT EXISTS encrypted_record_parts (id text NOT NULL REFERENCES encrypted_records(id) ON DELETE CASCADE, part integer NOT NULL, payload text NOT NULL, PRIMARY KEY(id,part))'),
     db.prepare('CREATE INDEX IF NOT EXISTS records_owner_expiry ON encrypted_records(owner,expires_at)'),
+    ...leaseCleanupTriggers.map(sql => db.prepare(sql)),
   ]);
+  return true;
 }
 
 function ensureStorage(db: D1Database) {
@@ -124,9 +149,9 @@ export async function handle(request: Request, env: Runtime) {
     if (!store) return json({ error: 'Encrypted storage is not configured.' }, 503);
     const action = url.pathname.slice('/api/garmin/'.length);
     if (action === 'status' && request.method === 'GET') {
-      await ensureStorage(env.DB);
+      const automatic_cleanup = await ensureStorage(env.DB);
       const settings = await store.get('settings'), timeZone = settings?.timeZone ?? 'UTC';
-      return json({ configured: !!env.GARMIN_PERSONAL_API_KEY, encryption: 'AES-256-GCM', tool_count: tools.length, timeZone, server_date: today(timeZone) });
+      return json({ configured: !!env.GARMIN_PERSONAL_API_KEY, encryption: 'AES-256-GCM', tool_count: tools.length, automatic_cleanup, timeZone, server_date: today(timeZone) });
     }
     if (action.startsWith('files/') && request.method === 'GET') {
       const id = action.slice(6);
@@ -153,12 +178,13 @@ export async function handle(request: Request, env: Runtime) {
     if (action === 'mock-tests') return json(await runMocks());
     if (!['disconnect', 'cleanup-expired', 'verify', 'call'].includes(action)) return json({ error: 'Unknown endpoint.' }, 404);
     await ensureStorage(env.DB);
+    if (action === 'cleanup-expired') {
+      // An atomic expired-only delete needs no acquisition or second batch.
+      const deleted = await store.cleanupExpired();
+      return json({ deleted_records: deleted, limit: EXPIRY_BATCH, message: `Removed ${deleted} expired records.` });
+    }
     const release = await store.lock();
     try {
-      if (action === 'cleanup-expired') {
-        const deleted = await store.cleanupExpired();
-        return json({ deleted_records: deleted, limit: EXPIRY_BATCH, message: `Removed ${deleted} expired records.` });
-      }
       if (action === 'disconnect') {
         await store.clear();
         if (await store.hasRecords()) throw new SafeError('Could not verify that all saved records were cleared.');

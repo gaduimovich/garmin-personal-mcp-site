@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
-type Status = { configured?: boolean; tool_count?: number; error?: string };
+type Status = { configured?: boolean; tool_count?: number; automatic_cleanup?: boolean; error?: string };
 type Action = 'verify' | 'disconnect' | 'cleanup-expired';
 
 export default function GarminSetup() {
@@ -49,6 +49,7 @@ export default function GarminSetup() {
       <dl>
         <div><dt>Managed key</dt><dd>{status?.error ? 'Unavailable' : status === null ? 'Checking…' : status.configured ? 'Configured' : 'Not configured'}</dd></div>
         <div><dt>MCP tools</dt><dd>{status?.tool_count ?? '—'}</dd></div>
+        <div><dt>Expired cache cleanup</dt><dd>{status?.automatic_cleanup ? 'On during use' : '—'}</dd></div>
       </dl>
       {status?.error ? (
         <p role="alert">{status.error} <a href="/signin-with-chatgpt?return_to=%2F" target="_top">Sign in</a></p>

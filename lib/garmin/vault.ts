@@ -19,7 +19,6 @@ export class Vault implements Storage {
   private hmac?: Promise<CryptoKey>;
   private ownerHash?: Promise<string>;
   private connectionHash?: Promise<string>;
-  private swept = false;
   private leaseNonce?: string;
 
   constructor(private db: D1Database, private secret: string, private user: string, private apiKey?: string) {}
@@ -98,13 +97,8 @@ export class Vault implements Storage {
       statements.push(this.db.prepare('INSERT INTO encrypted_record_parts (id,part,payload) VALUES (?,?,?)')
         .bind(id, start / PART_CHARS, payload.slice(start, start + PART_CHARS)));
     }
-    const sweep = expiresAt !== undefined && !this.swept;
-    if (sweep) {
-      statements.push(this.db.prepare(deleteExpired).bind(owner, Date.now(), EXPIRY_BATCH));
-    }
     if (statements.length === 1) await statements[0].run();
     else await this.db.batch(statements);
-    if (sweep) this.swept = true;
   }
 
   async list(prefix: string) {
