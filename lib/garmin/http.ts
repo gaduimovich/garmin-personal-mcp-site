@@ -25,6 +25,15 @@ export async function handle(request:Request,env:Runtime){const u=new URL(reques
  if(request.headers.get('origin')!==u.origin||request.headers.get('sec-fetch-site')==='cross-site')return json({error:'Invalid origin.'},403);
  const input=await body(request);let release:(()=>Promise<void>)|undefined;
  try{release=await store.lock();
+ if(action==='discovery'){
+  const settings=await store.get('settings'),now=settings?.todayOverride??today(settings?.timeZone??'UTC');
+  const discovery=await rpc({jsonrpc:'2.0',id:1,method:'server/discover'},store,u.origin,now,env.GARMIN_PERSONAL_API_KEY);
+  const listing=await rpc({jsonrpc:'2.0',id:2,method:'tools/list'},store,u.origin,now,env.GARMIN_PERSONAL_API_KEY);
+  const d=await discovery.json() as any,l=await listing.json() as any;
+  if(d.error||l.error)return json({error:'MCP metadata is unavailable.'},500);
+  const names=l.result?.tools?.map((tool:any)=>tool.name)??[];
+  return json({discovery:d.result,tools:names,verified:names.length===tools.length&&tools.every((tool,index)=>names[index]===tool.name)});
+ }
  if(action==='configure'){return json({error:'Credential entry is disabled; configure the managed Garmin secret.'},403)}
  if(action==='disconnect'){await store.clear();return json({configured:!!env.GARMIN_PERSONAL_API_KEY,message:'Encrypted bearer tokens and cached Garmin data were deleted. The managed Garmin key remains configured in Site settings.'})}
  if(action==='verify'){await new GarminClient(store,fetch,env.GARMIN_PERSONAL_API_KEY).request('/userprofile-service/userprofile/settings');return json({verified:true,message:'Garmin accepted the managed credential.'})}
