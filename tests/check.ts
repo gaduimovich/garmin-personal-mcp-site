@@ -96,6 +96,39 @@ await test('Owner ID gates every data route, including a second account with the
   assert.equal((await handle(changedEmail, env)).status, 200);
 });
 
+await test('A Site key without a Site user ID cannot use Garmin or reach storage', async () => {
+  const origin = 'https://fixture.invalid';
+  const { api, counts } = database();
+  const env = { DB: api, VAULT_KEY: secret, GARMIN_PERSONAL_API_KEY: 'synthetic-garmin-key', ...ownerEnv };
+  const headers = { 'OAI-Sites-Authorization': 'Bearer synthetic-site-key', origin, 'content-type': 'application/json' };
+  const previousFetch = globalThis.fetch;
+  let upstreamCalls = 0;
+  globalThis.fetch = async () => { upstreamCalls++; throw new Error('unexpected Garmin request'); };
+  try {
+    // Even a matching email cannot replace a verified Site user ID.
+    for (const identity of [headers, { ...headers, 'oai-authenticated-user-email': ownerEnv.GARMIN_OWNER_EMAIL }]) {
+      const mcp = await handle(new Request(origin + '/mcp', {
+        method: 'POST', headers: identity,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+          name: 'garmin_connection_status', arguments: { verify: true },
+        } }),
+      }), env);
+      assert.equal((await mcp.json() as any).error.code, -32001);
+      for (const action of ['status', 'verify', 'pin-owner', 'disconnect', 'cleanup-expired']) {
+        const method = action === 'status' ? 'GET' : 'POST';
+        const response = await handle(new Request(origin + '/api/garmin/' + action, {
+          method, headers: identity, body: method === 'POST' ? '{}' : undefined,
+        }), env);
+        assert.equal(response.status, 401, action);
+      }
+    }
+    assert.deepEqual(counts, { reads: 0, writes: 0 });
+    assert.equal(upstreamCalls, 0);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 await test('Bound JSON before parsing, including unadvertised multibyte streams', async () => {
   const options = { method: 'POST', headers: { 'content-type':'application/json; charset=utf-8' } };
   const req = (value: string) => new Request('https://fixture.invalid/mcp', { ...options, body: value });
