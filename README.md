@@ -6,6 +6,8 @@ Ask ChatGPT about your Garmin Connect workouts, sleep, steps, and training trend
 
 ## Quick start
 
+**[Remix the Garmin template in ChatGPT](https://garmin-personal-mcp-template.gaduimovich.chatgpt.site)** to start from a clean copy. Keep your copy private; add your own Garmin key and pin your account. The shared template does not have access to anyone’s Garmin data.
+
 1. **Open your private Site.** Sign in as the owner. If prompted, select **Pin this account**.
 2. **Verify the connection.** Select **Verify connection** and wait for confirmation. **Configured** only means a key is saved.
 3. **Use it in ChatGPT.** Open **Plugins → Personal → Created by you**, connect the plugin for your Site, and start a new chat. Try: “Use my Garmin plugin to summarize my latest workout.”

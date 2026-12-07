@@ -39,6 +39,15 @@ def fail(message):
 
 
 def check_entry(name, data):
+    if name == "README.md":
+        # Permit only the explicitly public template link, never another
+        # ChatGPT Site address, a credential-bearing URL, or a Site ID.
+        data = re.sub(
+            rb"(?<=\()https://[^\s)]+(?=\))",
+            lambda match: b"" if hashlib.sha256(match[0]).hexdigest()
+            == "7d5f4f4b43f2a33bb8188bbc6e4f04427f88bd8bcf8e01c73c2713f865b056f6" else match[0],
+            data,
+        )
     if PATH_DENY.search(name) or OWNER_CONFIG.search(data.replace(b'https://test.chatgpt.site', b'https://fixture.invalid')) or KEY_PATTERNS.search(data):
         fail(f"Forbidden release content in {name}; archive was not created.")
 
