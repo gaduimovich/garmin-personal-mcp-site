@@ -14,8 +14,9 @@ If the plugin doesn’t appear, check that the Site was published with MCP enabl
 
 You need ChatGPT Sites, access to this repository, Node.js 22.13 or later, and your own Garmin Personal API key. Your regular Garmin password and a key named `GARMIN_MCP_API_KEY` are not substitutes.
 
-1. **Create a private ChatGPT Site.** Keep it owner-only and enable its D1 database binding named `DB`.
-2. **Build from this repository.** Replace the placeholder with your new Site’s project ID:
+1. **Get a Garmin key.** Follow [Garmin’s Personal API key instructions](https://developer.garmin.com/gc-developer-program/personal/personal-api/). Sign in to Garmin Connect on the web, choose **Create Key**, pick an expiry, and save the key when Garmin displays it.
+2. **Create a private ChatGPT Site.** Keep it owner-only and enable its D1 database binding named `DB`.
+3. **Build from this repository.** Replace the placeholder with your new Site’s project ID:
 
    ```sh
    npm ci --include=dev --include=optional --ignore-scripts
@@ -23,7 +24,7 @@ You need ChatGPT Sites, access to this repository, Node.js 22.13 or later, and y
    npm run build
    ```
 
-3. **Add the Site’s managed production secrets:**
+4. **Add the Site’s managed production secrets:**
 
    | Name | Value |
    | --- | --- |
@@ -33,6 +34,6 @@ You need ChatGPT Sites, access to this repository, Node.js 22.13 or later, and y
 
    Don’t put these values in chat, Git, or tool arguments. The Site’s connection page never asks you to paste a key.
 
-4. **Publish privately** using the Sites source workflow, then follow **Connect to a Site that’s already set up** above.
+5. **Publish privately.** In the ChatGPT or Codex session with access to Sites and your checkout, ask: “Package this checkout and publish it to my existing private Site. Keep it owner-only and MCP enabled.” Wait for the successful deployment and open the returned private Site link. Then follow **Connect to a Site that’s already set up** above.
 
 [Tool list, maintenance, and tests](docs/reference.md) · [Plugin icon and description](docs/plugin-listing.md)
