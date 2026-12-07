@@ -62,6 +62,13 @@ try {
   }
   assert.ok(!html.includes('Every tool, within reach.'), 'legacy dashboard must not render');
   assert.match(home.headers.get('content-security-policy'), /script-src 'self'/);
+  assert.match(html, /name="description" content="Read your Garmin Connect workouts/);
+  assert.match(html, /What was my latest workout/);
+  assert.match(html, /rel="icon" href="\/favicon\.svg"/);
+  const favicon = await worker.dispatchFetch(origin + '/favicon.svg');
+  assert.equal(favicon.status, 200);
+  assert.match(favicon.headers.get('content-type'), /^image\/svg\+xml/);
+  assert.match(await favicon.text(), /watch with activity trace/);
   const script = await worker.dispatchFetch(origin + '/garmin.js');
   assert.match(script.headers.get('content-type'), /^text\/javascript/);
   assert.match((await worker.dispatchFetch(origin + '/garmin.css')).headers.get('content-type'), /^text\/css/);
