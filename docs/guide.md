@@ -14,6 +14,8 @@ You need ChatGPT Sites, access to this repository, Node.js 22.13 or later, and y
    npm run build
    ```
 
+   The init command adds your Site ID to the hosting manifest. Keep that generated ID in the checkout used to publish your private Site; do not commit it back to this template repository.
+
 4. **Add the Site’s managed production secrets:**
 
    | Name | Value |
