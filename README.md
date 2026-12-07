@@ -12,6 +12,8 @@ Ask ChatGPT about your Garmin Connect workouts, sleep, steps, and training trend
 
 Building a new Site? Follow the [setup guide](docs/guide.md#create-your-own-private-site). It covers getting a Garmin key, configuring the private Site, and publishing it with MCP enabled.
 
+**Using Codex?** Open this checkout in Codex and ask: “Set up Garmin Personal MCP on a new private ChatGPT Site.” The repo’s [AGENTS.md](AGENTS.md) gives Codex the setup and verification steps.
+
 ## Privacy
 
 Your Garmin key is stored as a managed Site secret. Calls must match your pinned ChatGPT user ID. ChatGPT receives the data the tool returns, which is a limited summary by default. The tools do not write to Garmin.
