@@ -18,4 +18,6 @@ Your Garmin key is stored as a managed Site secret. Calls must match your pinned
 
 [Architecture and setup screenshots](docs/guide.md#how-it-works) · [Security and data handling](SECURITY.md) · [License](LICENSE)
 
+Credits: [Garmin Open MCP](https://github.com/limited/garmin-connect-mcp) was the reference for compatible tool names and arguments. This project implements those calls in TypeScript using Garmin’s Personal API. The upstream MIT notice is retained in [LICENSE](LICENSE).
+
 Unofficial project. Not affiliated with or endorsed by Garmin.
