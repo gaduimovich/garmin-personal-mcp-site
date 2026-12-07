@@ -14,6 +14,28 @@ Building a new Site? Follow the [setup guide](docs/guide.md#create-your-own-priv
 
 **Using Codex?** Open this checkout in Codex and ask: “Set up Garmin Personal MCP on a new private ChatGPT Site.” The repo’s [AGENTS.md](AGENTS.md) gives Codex the setup and verification steps.
 
+## MCP tools
+
+Ask in plain language. If you’re building or debugging a client, here are the exact tool names.
+
+<details>
+<summary>Browse all 35 MCP tools</summary>
+
+| Category | Tool names |
+| --- | --- |
+| Activities & exports | `garmin_search_activities`, `garmin_get_activity`, `garmin_get_activity_workouts`, `garmin_list_activities`, `garmin_download_activity_file` |
+| Daily activity & wellness | `garmin_get_day`, `garmin_get_daily_summary`, `garmin_get_daily_summaries`, `garmin_get_steps`, `garmin_get_stress`, `garmin_get_hydration`, `garmin_get_wellness_activities` |
+| Sleep & recovery | `garmin_get_sleep`, `garmin_get_sleep_summaries`, `garmin_get_hrv`, `garmin_get_hrv_summaries`, `garmin_get_body_battery`, `garmin_get_spo2` |
+| Training & heart rate | `garmin_get_training_status`, `garmin_get_heart_rate`, `garmin_get_heart_rate_zones`, `garmin_get_fitness_age` |
+| Weight, body & nutrition | `garmin_get_body_metrics`, `garmin_get_weight_entries`, `garmin_get_weight_summary`, `garmin_get_weight_goals`, `garmin_get_nutrition_log` |
+| Menstrual cycle | `garmin_get_menstrual_cycle_summary`, `garmin_get_menstrual_cycle_day` |
+| Trends & comparisons | `garmin_get_trends`, `garmin_compare_periods`, `garmin_recent_overview` |
+| Connection, settings & cache | `garmin_connection_status`, `garmin_get_user_settings`, `garmin_sync` |
+
+</details>
+
+Tools do not write to Garmin. `garmin_sync` only warms the Site cache. Activity-file downloads require explicit `raw: true`. For parameters and defaults, use each tool’s schema.
+
 ## Privacy
 
 Your Garmin key is stored as a managed Site secret. Calls must match your pinned ChatGPT user ID. ChatGPT receives the data the tool returns, which is a limited summary by default. The tools do not write to Garmin.
