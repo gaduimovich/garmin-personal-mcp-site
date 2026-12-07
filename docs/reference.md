@@ -84,3 +84,10 @@ This is an unofficial integration with undocumented Garmin Connect Personal API 
 ## Source and license
 
 The 26 endpoint-specific tool names are from the deployment list supplied for this Site. The linked [`limited/garmin-connect-mcp` project](https://github.com/limited/garmin-connect-mcp) currently registers 11 different composite tools and uses interactive Garmin account login with `python-garminconnect`; its `GARMIN_MCP_API_KEY` protects that server's remote endpoint. This TypeScript Site's direct Personal API credential flow is separate and is not verified as compatible with that upstream login flow. The upstream project is MIT-licensed; see [LICENSE](../LICENSE).
+
+
+## Related projects
+
+- [Garmin Connect to ChatGPT MCP](https://github.com/NevoNadav/Garmin-Connect-to-ChatGPT-MCP) also runs on ChatGPT Sites and uses the Personal API. It additionally offers a hosted OAuth connection for external MCP clients.
+- [barcia/garmin-mcp](https://github.com/barcia/garmin-mcp) is a single-user Cloudflare Workers deployment using the Personal API and OAuth.
+- [Mason-Levyy/garmin-personal-mcp](https://github.com/Mason-Levyy/garmin-personal-mcp) uses Garmin’s Personal API through a local Python install or self-hosted Docker.
