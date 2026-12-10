@@ -5,6 +5,7 @@ export const BASE = 'https://personal.connectapi.garmin.com';
 export const TOKEN_PATH = '/personalapitoken-service/personal-api/personal-api-key/token';
 export const MAX_JSON = 8 * 1024 * 1024;
 const MAX_FILE = 4 * 1024 * 1024;
+const ACCEPT_ACTIVITY_FILE = 'application/zip, application/x-zip-compressed, application/octet-stream';
 
 export async function limited(message: Request | Response, max: number, error = 'Garmin response exceeds the Site size limit.') {
   const stream = message.body;
@@ -111,7 +112,7 @@ export class GarminClient {
     if (url.origin !== BASE) throw new SafeError('Invalid Garmin origin.');
     for (const [key, value] of Object.entries(params)) if (value != null) url.searchParams.set(key, String(value));
     const run = (token: string) => this.send(url, {
-      headers: { Authorization: 'Bearer ' + token, Accept: binary ? 'application/zip' : 'application/json' },
+      headers: { Authorization: 'Bearer ' + token, Accept: binary ? ACCEPT_ACTIVITY_FILE : 'application/json' },
       cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(25000),
     });
     let response = await run(await this.token());
